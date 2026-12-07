@@ -1,3 +1,18 @@
 //! Core domain logic, persistence, polling, artifacts, and health evaluation for `tfmgr`.
 
+pub mod config;
+pub mod error;
+pub mod storage;
+pub mod validation;
+
+pub use config::{default_artifacts_dir, default_data_dir, default_db_path, resolve_server_url};
+pub use error::{CoreError, CoreResult};
+pub use storage::{
+    ArtifactRecord, HealthSnapshotRecord, JobFilter, JobTemplate, LATEST_SCHEMA_VERSION,
+    PhaseTiming, ServerProfile, Storage, TrackedJob,
+};
 pub use testflinger_api::DEFAULT_SERVER_URL;
+pub use validation::{
+    KNOWN_JOB_KEYS, SERVER_ASSIGNED_FIELDS, ValidationReport, load_and_validate_job_file,
+    parse_and_validate_job, strip_server_assigned_fields, validate_job_value,
+};
