@@ -11,9 +11,10 @@ use tfmgr_core::{
 pub const MODEL_PRESETS: &[&str] = &[
     "",
     "gpt-4o-mini",
-    "gpt-4.1",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "google/gemini-2.5-flash",
     "o3-mini",
-    "o4-mini",
     "llama3.2",
     "qwen2.5-coder",
 ];

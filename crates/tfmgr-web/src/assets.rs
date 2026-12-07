@@ -389,12 +389,14 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       <div class="assistant-settings" style="display:flex; gap:6px; align-items:center;">
         <select id="a-llm-model" title="Model (synced with Settings)" onchange="syncAssistantModelBar()" style="flex:1; background:#161b22; color:#e6edf3; border:1px solid #30363d; padding:5px 7px; font-size:0.78rem;">
           <option value="">Built-in / Default</option>
-          <option value="gpt-4o-mini">gpt-4o-mini</option>
-          <option value="gpt-4.1">gpt-4.1</option>
-          <option value="o3-mini">o3-mini</option>
-          <option value="o4-mini">o4-mini</option>
-          <option value="llama3.2">llama3.2 (Ollama)</option>
-          <option value="qwen2.5-coder">qwen2.5-coder (Ollama)</option>
+          <option value="gemini-2.5-flash">gemini-2.5-flash (Google Gemini)</option>
+          <option value="gemini-2.5-pro">gemini-2.5-pro (Google Gemini)</option>
+          <option value="google/gemini-2.5-flash">google/gemini-2.5-flash (OpenRouter)</option>
+          <option value="openai/gpt-4o-mini">openai/gpt-4o-mini (OpenRouter)</option>
+          <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
+          <option value="o3-mini">o3-mini (OpenAI)</option>
+          <option value="llama3.2">llama3.2 (Local Ollama)</option>
+          <option value="qwen2.5-coder">qwen2.5-coder (Local Ollama)</option>
         </select>
         <select id="a-llm-effort" title="Reasoning Effort (synced with Settings)" onchange="syncAssistantModelBar()" style="width:110px; background:#161b22; color:#e6edf3; border:1px solid #30363d; padding:5px 7px; font-size:0.78rem;">
           <option value="">Effort: Auto</option>
@@ -844,18 +846,36 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     <section id="settings">
       <div class="card">
         <h2>AI Model Settings</h2>
-        <p class="muted">Configure an optional OpenAI-compatible LLM (such as OpenAI or a local Ollama server) for the left-side Assistant panel. Leave the endpoint blank to use the built-in Testflinger assistant.</p>
+        <p class="muted">Configure an optional OpenAI-compatible AI provider for the left-side Assistant panel. Click a provider preset below to fill in its endpoint and starter model, or leave blank to use the built-in Testflinger assistant.</p>
+        <div class="chips" style="margin: 10px 0 14px;">
+          <button type="button" class="chip" onclick="applyLlmPreset('gemini')">Use Google Gemini</button>
+          <button type="button" class="chip" onclick="applyLlmPreset('openrouter')">Use OpenRouter</button>
+          <button type="button" class="chip" onclick="applyLlmPreset('openai')">Use OpenAI</button>
+          <button type="button" class="chip" onclick="applyLlmPreset('ollama')">Use Local Ollama</button>
+        </div>
         <div id="llm-feedback"></div>
         <div class="row-2">
           <div class="field">
             <label for="s-llm-url">OpenAI-Compatible Endpoint URL</label>
-            <p class="help">Chat completions URL (for example: <code>https://api.openai.com/v1/chat/completions</code> or <code>http://127.0.0.1:11434/v1/chat/completions</code>).</p>
-            <input id="s-llm-url" type="text" placeholder="http://127.0.0.1:11434/v1/chat/completions" />
+            <p class="help">
+              Chat completions URL by provider:<br/>
+              &bull; <strong>Google Gemini:</strong> <code>https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</code><br/>
+              &bull; <strong>OpenRouter:</strong> <code>https://openrouter.ai/api/v1/chat/completions</code><br/>
+              &bull; <strong>OpenAI:</strong> <code>https://api.openai.com/v1/chat/completions</code><br/>
+              &bull; <strong>Local Ollama:</strong> <code>http://127.0.0.1:11434/v1/chat/completions</code>
+            </p>
+            <input id="s-llm-url" type="text" placeholder="Click a provider above or paste its chat completions URL..." />
           </div>
           <div class="field">
             <label for="s-llm-model">Model Name</label>
-            <p class="help">The model identifier to request from the endpoint (e.g. <em>gpt-4o-mini</em>, <em>o3-mini</em>, <em>llama3.2</em>).</p>
-            <input id="s-llm-model" type="text" placeholder="e.g. gpt-4o-mini or llama3.2" />
+            <p class="help">
+              Examples by provider:<br/>
+              &bull; <strong>Google Gemini:</strong> <em>gemini-2.5-flash</em>, <em>gemini-2.5-pro</em><br/>
+              &bull; <strong>OpenRouter:</strong> <em>google/gemini-2.5-flash</em>, <em>openai/gpt-4o-mini</em><br/>
+              &bull; <strong>OpenAI:</strong> <em>gpt-4o-mini</em>, <em>o3-mini</em><br/>
+              &bull; <strong>Local Ollama:</strong> <em>llama3.2</em>, <em>qwen2.5-coder</em>
+            </p>
+            <input id="s-llm-model" type="text" placeholder="e.g. gemini-2.5-flash, google/gemini-2.5-flash, gpt-4o-mini..." />
           </div>
         </div>
         <div class="row-2">
@@ -1510,6 +1530,37 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     function quickAsk(prompt) {
       document.getElementById('assistant-text').value = prompt;
       sendAssistantMsg();
+    }
+
+    function applyLlmPreset(provider) {
+      const presets = {
+        gemini: {
+          url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+          model: 'gemini-2.5-flash',
+          label: 'Google Gemini',
+        },
+        openrouter: {
+          url: 'https://openrouter.ai/api/v1/chat/completions',
+          model: 'google/gemini-2.5-flash',
+          label: 'OpenRouter',
+        },
+        openai: {
+          url: 'https://api.openai.com/v1/chat/completions',
+          model: 'gpt-4o-mini',
+          label: 'OpenAI',
+        },
+        ollama: {
+          url: 'http://127.0.0.1:11434/v1/chat/completions',
+          model: 'llama3.2',
+          label: 'Local Ollama',
+        },
+      };
+      const p = presets[provider];
+      if (!p) return;
+      document.getElementById('s-llm-url').value = p.url;
+      document.getElementById('s-llm-model').value = p.model;
+      document.getElementById('llm-feedback').innerHTML =
+        `<div class="alert alert-info">Filled in <strong>${esc(p.label)}</strong> endpoint and starter model. Add your API key (if required), then click <strong>Test Connection</strong> or <strong>Save Model Settings</strong>.</div>`;
     }
 
     async function loadLlmSettings() {
