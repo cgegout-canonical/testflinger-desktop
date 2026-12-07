@@ -35,11 +35,11 @@ impl Tab {
     #[must_use]
     pub const fn title(self) -> &'static str {
         match self {
-            Self::Overview => "1:Overview",
-            Self::Jobs => "2:Jobs",
-            Self::LiveMonitor => "3:Live Monitor",
-            Self::ResultsArtifacts => "4:Results & Artifacts",
-            Self::AdminSecrets => "5:Admin & Secrets",
+            Self::Overview => "1: Home & Health",
+            Self::Jobs => "2: My Jobs",
+            Self::LiveMonitor => "3: Live Monitor",
+            Self::ResultsArtifacts => "4: Results & Files",
+            Self::AdminSecrets => "5: Secrets & Access",
         }
     }
 
@@ -68,6 +68,73 @@ impl Tab {
     }
 }
 
+/// Guided New Job form state (zero YAML/JSON).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewJobForm {
+    /// Friendly label for this run.
+    pub label: String,
+    /// Target device queue name.
+    pub queue: String,
+    /// Ubuntu version (`noble`, `jammy`, `focal`).
+    pub distro: String,
+    /// Command to run on the test machine.
+    pub command: String,
+    /// Active input field index (`0..=3`).
+    pub active_field: usize,
+}
+
+impl Default for NewJobForm {
+    fn default() -> Self {
+        Self {
+            label: "Quick Ubuntu check".to_owned(),
+            queue: "mir-intel-noble".to_owned(),
+            distro: "noble".to_owned(),
+            command: "ssh -t ubuntu@$DEVICE_IP lsb_release -a".to_owned(),
+            active_field: 0,
+        }
+    }
+}
+
+impl NewJobForm {
+    /// Convert the guided form parameters into a Testflinger JSON job payload.
+    #[must_use]
+    pub fn to_job_json(&self) -> serde_json::Value {
+        let mut root = serde_json::Map::new();
+        root.insert(
+            "job_queue".to_owned(),
+            serde_json::Value::String(self.queue.trim().to_owned()),
+        );
+        if !self.label.trim().is_empty() {
+            root.insert(
+                "name".to_owned(),
+                serde_json::Value::String(self.label.trim().to_owned()),
+            );
+        }
+        if !self.distro.trim().is_empty() {
+            root.insert(
+                "provision_data".to_owned(),
+                serde_json::json!({ "distro": self.distro.trim() }),
+            );
+        }
+        if !self.command.trim().is_empty() {
+            root.insert(
+                "test_data".to_owned(),
+                serde_json::json!({ "test_cmds": self.command.trim() }),
+            );
+        }
+        serde_json::Value::Object(root)
+    }
+
+    fn current_field_mut(&mut self) -> &mut String {
+        match self.active_field {
+            0 => &mut self.label,
+            1 => &mut self.queue,
+            2 => &mut self.distro,
+            _ => &mut self.command,
+        }
+    }
+}
+
 /// Side-effect command returned by [`AppState::handle_key`] for the async runner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TuiCommand {
@@ -77,6 +144,8 @@ pub enum TuiCommand {
     Quit,
     /// Refresh system health and tracked jobs.
     RefreshAll,
+    /// Submit a guided new job form.
+    SubmitJob(NewJobForm),
     /// Cancel the given job ID (only emitted after user confirms).
     CancelJob(String),
     /// Load results and artifact metadata for the given job ID.
@@ -102,7 +171,7 @@ pub struct AppState {
     pub jobs: Vec<TrackedJob>,
     /// Selected index in `jobs`.
     pub selected_job: usize,
-    /// Cached per-job health badge mapped by index/id.
+    /// Cached per-job health badge mapped by job ID.
     pub job_health: std::collections::BTreeMap<String, JobHealthClass>,
     /// Live monitor log lines.
     pub live_logs: Vec<String>,
@@ -120,6 +189,10 @@ pub struct AppState {
     pub client_permissions: Vec<ClientPermissions>,
     /// Pending confirmation prompt (e.g., before cancelling a job).
     pub pending_confirm: Option<PendingConfirm>,
+    /// Optional open guided New Job modal form.
+    pub new_job_form: Option<NewJobForm>,
+    /// Whether the plain-English Help overlay is visible.
+    pub show_help: bool,
     /// Status footer message.
     pub status_message: String,
     /// Vertical scroll offset for log/results views.
@@ -154,7 +227,11 @@ impl AppState {
             selected_artifact_entries: Vec::new(),
             client_permissions: Vec::new(),
             pending_confirm: None,
-            status_message: "Press 1-5/Tab to switch tabs, r to refresh, q to quit.".to_owned(),
+            new_job_form: None,
+            show_help: false,
+            status_message:
+                "Welcome! Press ? for a quick guide, Tab to switch views, n to start a new job."
+                    .to_owned(),
             scroll_offset: 0,
         }
     }
@@ -214,14 +291,70 @@ impl AppState {
                 self.status_message = format!("Job {job_id} finished ({})", health.class.as_str());
             }
             PollEvent::PollError { message, .. } => {
-                self.status_message = format!("Poll error: {message}");
+                self.status_message = format!("Connection notice: {message}");
             }
         }
     }
 
     /// Process a key event and return any side-effect [`TuiCommand`].
     pub fn handle_key(&mut self, key: KeyEvent) -> TuiCommand {
-        // Handle pending confirmation first.
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return TuiCommand::Quit;
+        }
+
+        // 1. Help overlay dismisses on Esc, ?, or q.
+        if self.show_help {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('?' | 'q')) {
+                self.show_help = false;
+            }
+            return TuiCommand::None;
+        }
+
+        // 2. Guided New Job modal form.
+        if let Some(mut form) = self.new_job_form.take() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.status_message = "Closed New Job form.".to_owned();
+                    return TuiCommand::None;
+                }
+                KeyCode::Tab | KeyCode::Down => {
+                    form.active_field = (form.active_field + 1) % 4;
+                    self.new_job_form = Some(form);
+                    return TuiCommand::None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    form.active_field = (form.active_field + 3) % 4;
+                    self.new_job_form = Some(form);
+                    return TuiCommand::None;
+                }
+                KeyCode::Enter => {
+                    if form.queue.trim().is_empty() {
+                        self.status_message =
+                            "Please enter a Device Queue name before submitting.".to_owned();
+                        self.new_job_form = Some(form);
+                        return TuiCommand::None;
+                    }
+                    self.status_message = format!("Starting job on {}...", form.queue.trim());
+                    return TuiCommand::SubmitJob(form);
+                }
+                KeyCode::Backspace => {
+                    form.current_field_mut().pop();
+                    self.new_job_form = Some(form);
+                    return TuiCommand::None;
+                }
+                KeyCode::Char(ch) => {
+                    form.current_field_mut().push(ch);
+                    self.new_job_form = Some(form);
+                    return TuiCommand::None;
+                }
+                _ => {
+                    self.new_job_form = Some(form);
+                    return TuiCommand::None;
+                }
+            }
+        }
+
+        // 3. Pending confirmation prompt.
         if let Some(confirm) = self.pending_confirm.clone() {
             return match key.code {
                 KeyCode::Char('y' | 'Y') => {
@@ -242,12 +375,19 @@ impl AppState {
             };
         }
 
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            return TuiCommand::Quit;
-        }
-
+        // 4. Normal navigation & actions.
         match key.code {
+            KeyCode::Char('?') => {
+                self.show_help = true;
+                TuiCommand::None
+            }
             KeyCode::Char('q') => TuiCommand::Quit,
+            KeyCode::Char('n') => {
+                self.new_job_form = Some(NewJobForm::default());
+                self.status_message =
+                    "New Job Form: Tab/Arrows move fields, Enter submits, Esc cancels.".to_owned();
+                TuiCommand::None
+            }
             KeyCode::Tab => {
                 self.active_tab = self.active_tab.next();
                 self.scroll_offset = 0;
@@ -286,8 +426,17 @@ impl AppState {
                 self.scroll_offset = 0;
                 TuiCommand::None
             }
+            KeyCode::Enter if self.active_tab == Tab::Jobs => {
+                if let Some(job) = self.current_job() {
+                    let id = job.job_id.clone();
+                    self.active_tab = Tab::ResultsArtifacts;
+                    self.scroll_offset = 0;
+                    return TuiCommand::LoadResults(id);
+                }
+                TuiCommand::None
+            }
             KeyCode::Char('r') => {
-                self.status_message = "Refreshing...".to_owned();
+                self.status_message = "Refreshing data from Testflinger...".to_owned();
                 TuiCommand::RefreshAll
             }
             KeyCode::Down | KeyCode::Char('j') => {
@@ -320,15 +469,15 @@ impl AppState {
             KeyCode::Char('s') if self.active_tab == Tab::LiveMonitor => {
                 self.show_serial = !self.show_serial;
                 self.status_message = format!(
-                    "Serial log stream: {}",
-                    if self.show_serial { "ON" } else { "OFF" }
+                    "Serial console output: {}",
+                    if self.show_serial { "Shown" } else { "Hidden" }
                 );
                 TuiCommand::None
             }
             KeyCode::Char('d') if self.active_tab == Tab::ResultsArtifacts => {
                 if let Some(job) = self.current_job() {
                     let id = job.job_id.clone();
-                    self.status_message = format!("Downloading artifacts for {id}...");
+                    self.status_message = format!("Downloading saved files for {id}...");
                     return TuiCommand::DownloadArtifacts(id);
                 }
                 TuiCommand::None

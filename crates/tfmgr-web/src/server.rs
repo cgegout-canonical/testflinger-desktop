@@ -30,7 +30,7 @@ use tfmgr_core::{
 pub struct WebConfig {
     /// Bind host (default `127.0.0.1`).
     pub host: String,
-    /// Bind port (default `8080`).
+    /// Bind port (default `8181`).
     pub port: u16,
     /// Must be `true` to bind to a non-loopback address.
     pub allow_remote: bool,
@@ -64,6 +64,7 @@ pub fn build_router(state: Arc<WebState>) -> Router {
         .route("/auth/oidc/init", post(api_oidc_init))
         .route("/health/system", get(api_health_system))
         .route("/queues", get(api_queues))
+        .route("/queues/{queue}/images", get(api_queue_images))
         .route("/agents", get(api_agents))
         .route("/agents/{name}/state", post(api_set_agent_state))
         .route("/jobs", get(api_list_jobs).post(api_submit_job))
@@ -207,6 +208,16 @@ async fn api_queues(State(state): State<Arc<WebState>>) -> Response {
     }
 }
 
+async fn api_queue_images(
+    State(state): State<Arc<WebState>>,
+    Path(queue): Path<String>,
+) -> Response {
+    match state.client.get_images(&queue).await {
+        Ok(images) => Json(images).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
 async fn api_agents(State(state): State<Arc<WebState>>) -> Response {
     match state.client.get_all_agents().await {
         Ok(agents) => Json(agents).into_response(),
@@ -248,17 +259,157 @@ async fn api_list_jobs(State(state): State<Arc<WebState>>) -> Response {
 
 #[derive(Deserialize)]
 struct SubmitJobBody {
-    yaml: String,
+    /// Optional raw YAML/JSON (retained for programmatic API callers).
+    yaml: Option<String>,
+    /// Friendly structured parameters used by the guided Web UI form.
+    job_queue: Option<String>,
+    distro: Option<String>,
+    skip_provision: Option<bool>,
+    test_cmds: Option<String>,
     label: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    reserve_ssh_keys: Option<Vec<String>>,
+    reserve_timeout_minutes: Option<u64>,
+    global_timeout_minutes: Option<u64>,
+    job_priority: Option<i32>,
+}
+
+fn build_structured_job_json(body: &SubmitJobBody) -> Result<serde_json::Value, String> {
+    let queue = body
+        .job_queue
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Please choose a target device queue.".to_owned())?;
+
+    let mut root = serde_json::Map::new();
+    root.insert(
+        "job_queue".to_owned(),
+        serde_json::Value::String(queue.to_owned()),
+    );
+
+    if let Some(label) = body
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        root.insert(
+            "name".to_owned(),
+            serde_json::Value::String(label.to_owned()),
+        );
+    }
+
+    let clean_tags: Vec<serde_json::Value> = body
+        .tags
+        .iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| serde_json::Value::String(t.to_owned()))
+        .collect();
+    if !clean_tags.is_empty() {
+        root.insert("tags".to_owned(), serde_json::Value::Array(clean_tags));
+    }
+
+    if body.skip_provision.unwrap_or(false) {
+        root.insert(
+            "provision_data".to_owned(),
+            serde_json::json!({ "skip": true }),
+        );
+    } else if let Some(distro) = body
+        .distro
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        root.insert(
+            "provision_data".to_owned(),
+            serde_json::json!({ "distro": distro }),
+        );
+    }
+
+    if let Some(cmds) = body
+        .test_cmds
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        root.insert(
+            "test_data".to_owned(),
+            serde_json::json!({ "test_cmds": cmds }),
+        );
+    }
+
+    if let Some(keys) = &body.reserve_ssh_keys {
+        let valid_keys: Vec<String> = keys
+            .iter()
+            .map(|k| k.trim().to_owned())
+            .filter(|k| !k.is_empty())
+            .collect();
+        if !valid_keys.is_empty() {
+            let mut reserve = serde_json::Map::new();
+            reserve.insert(
+                "ssh_keys".to_owned(),
+                serde_json::Value::Array(
+                    valid_keys
+                        .into_iter()
+                        .map(serde_json::Value::String)
+                        .collect(),
+                ),
+            );
+            if let Some(mins) = body.reserve_timeout_minutes.filter(|&m| m > 0) {
+                reserve.insert(
+                    "timeout".to_owned(),
+                    serde_json::Value::Number((mins.saturating_mul(60)).into()),
+                );
+            }
+            root.insert(
+                "reserve_data".to_owned(),
+                serde_json::Value::Object(reserve),
+            );
+        }
+    }
+
+    if let Some(mins) = body.global_timeout_minutes.filter(|&m| m > 0) {
+        root.insert(
+            "global_timeout".to_owned(),
+            serde_json::Value::Number((mins.saturating_mul(60)).into()),
+        );
+    }
+
+    if let Some(prio) = body.job_priority {
+        root.insert(
+            "job_priority".to_owned(),
+            serde_json::Value::Number(prio.into()),
+        );
+    }
+
+    Ok(serde_json::Value::Object(root))
 }
 
 async fn api_submit_job(
     State(state): State<Arc<WebState>>,
     Json(body): Json<SubmitJobBody>,
 ) -> Response {
-    let report = match parse_and_validate_job(&body.yaml, &[]) {
-        Ok(r) => r,
-        Err(err) => return api_error_response(StatusCode::UNPROCESSABLE_ENTITY, err.to_string()),
+    let report = if let Some(yaml) = &body.yaml {
+        match parse_and_validate_job(yaml, &[]) {
+            Ok(r) => r,
+            Err(err) => {
+                return api_error_response(StatusCode::UNPROCESSABLE_ENTITY, err.to_string());
+            }
+        }
+    } else {
+        let json_val = match build_structured_job_json(&body) {
+            Ok(v) => v,
+            Err(msg) => return api_error_response(StatusCode::UNPROCESSABLE_ENTITY, msg),
+        };
+        match tfmgr_core::validate_job_value(json_val, &[]) {
+            Ok(r) => r,
+            Err(err) => {
+                return api_error_response(StatusCode::UNPROCESSABLE_ENTITY, err.to_string());
+            }
+        }
     };
 
     let job_id = match state.client.submit_job(&report.job_json).await {

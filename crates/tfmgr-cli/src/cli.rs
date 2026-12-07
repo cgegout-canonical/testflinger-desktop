@@ -95,7 +95,7 @@ pub enum Command {
         #[arg(long, default_value = "127.0.0.1")]
         host: String,
         /// TCP port to listen on.
-        #[arg(long, default_value_t = 8080)]
+        #[arg(long, default_value_t = 8181)]
         port: u16,
         /// Explicitly allow binding to a non-loopback address.
         #[arg(long)]

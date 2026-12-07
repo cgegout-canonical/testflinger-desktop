@@ -168,33 +168,36 @@ tfmgr tui
 
 | Key | Action |
 |---|---|
-| `1`–`5`, `Tab`, `Shift+Tab` | Switch tabs: `Overview`, `Jobs`, `Live Monitor`, `Results & Artifacts`, `Admin & Secrets` |
-| `j` / `k` or `↓` / `↑` | Select job (Jobs tab) or scroll logs/panels |
+| `1`–`5`, `Tab`, `Shift+Tab` | Switch tabs: `Home & Health`, `My Jobs`, `Live Monitor`, `Results & Files`, `Secrets & Access` |
+| `n` | Open the guided New Test Job form (no YAML/JSON needed) |
+| `j` / `k` or `↓` / `↑` | Select job (My Jobs tab) or scroll logs/panels |
+| `Enter` | Open Results & Files for the selected job |
 | `r` | Refresh health, tracked jobs, and permissions |
 | `c` | Cancel selected job (prompts `y`/`N` confirmation) |
 | `s` | Toggle serial logs in Live Monitor |
-| `d` | Download artifacts in Results & Artifacts |
+| `d` | Download artifacts in Results & Files |
+| `?` | Open built-in Quick Guide |
 | `q` or `Ctrl+C` | Quit and cleanly restore terminal |
 
 ### Step 7: Launch the Local Web Dashboard
 
 ```bash
-tfmgr web --host 127.0.0.1 --port 8080
+tfmgr web --host 127.0.0.1 --port 8181
 ```
 
 At startup, `tfmgr web` prints a tokenized local URL to stderr:
 
 ```text
-tfmgr web dashboard listening at http://127.0.0.1:8080/?token=<64-hex-session-token>
+tfmgr web dashboard listening at http://127.0.0.1:8181/?token=<64-hex-session-token>
 ```
 
 Open that URL in your browser to use:
-- **Overview & Health** — live server reachability, latency, agent breakdown, and queue warnings
-- **Jobs** — tracked job table with one-click cancel
-- **Create Job** — YAML/JSON editor + multipart attachment uploader
-- **Live Monitor (SSE)** — real-time Server-Sent Events stream
-- **Results & Artifacts** — JSON results inspection & artifact download/listing
-- **Admin & Secrets** — role-gated permissions & agent controls
+- **Overview & Health** — plain-English status cards, searchable available device queues with one-click **Use This Device**, and offline notices
+- **+ New Test Job** — guided parameter form with clear explanations for every option, starter presets, optional SSH reservation, and file upload (no YAML/JSON!)
+- **My Jobs** — tracked jobs with plain-English stage pills and one-click Results/Cancel
+- **Live Monitor** — real-time Server-Sent Events stream
+- **Results & Files** — visual step-by-step Pass/Fail cards, SSH hint, and downloadable file list
+- **Secrets & Permissions** — private secret form and role-gated team access table
 
 > **Customizing the Web UI design:** The self-contained HTML, CSS, and JS live in [`crates/tfmgr-web/src/assets.rs`](crates/tfmgr-web/src/assets.rs), and the REST/SSE routes live in [`crates/tfmgr-web/src/server.rs`](crates/tfmgr-web/src/server.rs). Edit `assets.rs`, rebuild (`cargo build --bin tfmgr`), and restart `tfmgr web`.
 

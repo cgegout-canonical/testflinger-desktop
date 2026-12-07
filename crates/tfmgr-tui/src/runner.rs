@@ -1,7 +1,8 @@
 //! Terminal lifecycle, panic restoration hook, and async event loop for `tfmgr-tui`.
 
-use crate::state::{AppState, TuiCommand};
+use crate::state::{AppState, Tab, TuiCommand};
 use crate::ui::render;
+use chrono::Utc;
 use crossterm::event::{self, Event};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -14,8 +15,8 @@ use std::path::Path;
 use std::time::Duration;
 use testflinger_api::TestflingerClient;
 use tfmgr_core::{
-    HealthThresholds, JobFilter, PollPolicy, PollingCoordinator, Storage, download_job_artifacts,
-    list_archive_contents,
+    HealthThresholds, JobFilter, PollPolicy, PollingCoordinator, Storage, TrackedJob,
+    download_job_artifacts, list_archive_contents, validate_job_value,
 };
 
 struct TerminalGuard;
@@ -69,6 +70,40 @@ pub async fn run_tui(
                 TuiCommand::Quit => break,
                 TuiCommand::RefreshAll => {
                     refresh_state(&client, &storage, &coordinator, &mut state).await;
+                }
+                TuiCommand::SubmitJob(form) => {
+                    let payload = form.to_job_json();
+                    match validate_job_value(payload, &[]) {
+                        Ok(report) => match client.submit_job(&report.job_json).await {
+                            Ok(job_id) => {
+                                let now = Utc::now().to_rfc3339();
+                                let _ = storage.upsert_job(&TrackedJob {
+                                    job_id: job_id.clone(),
+                                    server_url: client.server_url().to_string(),
+                                    job_queue: report.job_queue,
+                                    label: (!form.label.trim().is_empty())
+                                        .then(|| form.label.trim().to_owned()),
+                                    tags: report.tags,
+                                    created_at: now.clone(),
+                                    last_state: Some("waiting".to_owned()),
+                                    last_state_changed_at: Some(now.clone()),
+                                    agent_name: None,
+                                    artifact_dir: None,
+                                    definition_json: serde_json::to_string(&report.job_json).ok(),
+                                    updated_at: now,
+                                });
+                                state.active_tab = Tab::Jobs;
+                                refresh_state(&client, &storage, &coordinator, &mut state).await;
+                                state.status_message = format!("Started job {job_id}!");
+                            }
+                            Err(err) => {
+                                state.status_message = format!("Could not start job: {err}");
+                            }
+                        },
+                        Err(err) => {
+                            state.status_message = format!("Please check job parameters: {err}");
+                        }
+                    }
                 }
                 TuiCommand::CancelJob(job_id) => match client.cancel_job(&job_id).await {
                     Ok(()) => {

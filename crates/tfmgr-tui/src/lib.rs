@@ -5,5 +5,5 @@ pub mod state;
 pub mod ui;
 
 pub use runner::run_tui;
-pub use state::{AppState, PendingConfirm, Tab, TuiCommand};
+pub use state::{AppState, NewJobForm, PendingConfirm, Tab, TuiCommand};
 pub use ui::render;

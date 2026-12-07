@@ -96,6 +96,20 @@ fn key_navigation_confirmation_and_poll_events() {
     });
     assert_eq!(state.job_health.get("job-a"), Some(&JobHealthClass::Passed));
 
+    // Help overlay opens with `?` and closes with Esc
+    state.handle_key(key(KeyCode::Char('?')));
+    assert!(state.show_help);
+    state.handle_key(key(KeyCode::Esc));
+    assert!(!state.show_help);
+
+    // Guided New Job modal opens with `n` and submits on Enter without YAML
+    state.handle_key(key(KeyCode::Char('n')));
+    assert!(state.new_job_form.is_some());
+    assert!(matches!(
+        state.handle_key(key(KeyCode::Enter)),
+        TuiCommand::SubmitJob(_)
+    ));
+
     // Quit
     assert_eq!(state.handle_key(key(KeyCode::Char('q'))), TuiCommand::Quit);
 }

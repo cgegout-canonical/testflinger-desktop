@@ -15,11 +15,11 @@ tfmgr tui
 - Code location: `crates/tfmgr-tui/src/{state.rs,ui.rs,runner.rs}`.
 
 ## Local Web Dashboard (`tfmgr web`)
-Launch on loopback (default `127.0.0.1:8080`):
+Launch on loopback (default `127.0.0.1:8181`):
 ```bash
-tfmgr web --host 127.0.0.1 --port 8080
+tfmgr web --host 127.0.0.1 --port 8181
 ```
-- Prints `http://127.0.0.1:8080/?token=<64-hex-token>` to stderr.
+- Prints `http://127.0.0.1:8181/?token=<64-hex-token>` to stderr.
 - Security rules enforced on every request:
   - Non-loopback `--host` is refused unless `--allow-remote` is also passed.
   - Every `/api/*` call requires `X-Session-Token` header or `?token=` query param.

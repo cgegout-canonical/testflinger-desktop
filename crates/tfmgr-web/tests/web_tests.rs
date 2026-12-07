@@ -163,7 +163,7 @@ async fn web_routes_index_jobs_health_and_sse() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Submit job via API
+    // Submit job via structured parameters (no YAML required)
     let resp = app
         .clone()
         .oneshot(
@@ -174,7 +174,14 @@ async fn web_routes_index_jobs_health_and_sse() {
                 .header("x-session-token", "tok-secret-123")
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    serde_json::json!({"yaml": "job_queue: q1\n", "label": "web"}).to_string(),
+                    serde_json::json!({
+                        "job_queue": "q1",
+                        "label": "Friendly smoke test",
+                        "distro": "noble",
+                        "test_cmds": "ssh -t ubuntu@$DEVICE_IP lsb_release -a",
+                        "tags": ["smoke"]
+                    })
+                    .to_string(),
                 ))
                 .unwrap(),
         )
