@@ -3,3 +3,5 @@
 *.db
 *.db-shm
 *.db-wal
+*.snap
+snap-validation-results.json

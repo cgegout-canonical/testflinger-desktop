@@ -1,0 +1,43 @@
+name: testflinger-desktop
+base: core24
+version: '0.1.0'
+title: Testflinger Desktop
+summary: Local Rust control plane for Testflinger servers (CLI, TUI, Web UI, MCP)
+description: |
+  Testflinger Desktop (tfmgr) is a local Rust control plane for Testflinger
+  servers (defaulting to https://testflinger.canonical.com). A single tfmgr
+  binary provides a scriptable CLI, an interactive 5-tab terminal UI
+  (tfmgr tui), a local loopback Web Dashboard with Server-Sent Events
+  (tfmgr web on 127.0.0.1:8181), and a local stdio MCP server for coding
+  agents (tfmgr mcp), backed by local SQLite persistence.
+
+license: MIT
+icon: assets/logo.svg
+grade: stable
+confinement: strict
+
+apps:
+  tfmgr:
+    command: bin/tfmgr
+    plugs:
+      - network
+      - network-bind
+      - home
+
+  testflinger-desktop:
+    command: bin/tfmgr
+    plugs:
+      - network
+      - network-bind
+      - home
+
+parts:
+  testflinger-desktop:
+    plugin: rust
+    source: .
+    rust-path:
+      - crates/tfmgr-cli
+    rust-channel: stable
+    build-packages:
+      - gcc
+      - libc6-dev
