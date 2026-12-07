@@ -1,6 +1,6 @@
 //! `axum` router, middleware, REST + SSE handlers, and server runner for `tfmgr-web`.
 
-use crate::assets::INDEX_HTML;
+use crate::assets::{FAVICON_SVG, INDEX_HTML};
 use crate::security::{
     check_host_and_origin, check_session_token, generate_session_token, validate_bind_host,
 };
@@ -91,6 +91,8 @@ pub fn build_router(state: Arc<WebState>) -> Router {
 
     Router::new()
         .route("/", get(index_handler))
+        .route("/favicon.svg", get(favicon_handler))
+        .route("/favicon.ico", get(favicon_handler))
         .nest("/api", api_routes)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -184,6 +186,17 @@ async fn require_session_middleware(
 
 async fn index_handler() -> Html<&'static str> {
     Html(INDEX_HTML)
+}
+
+async fn favicon_handler() -> Response {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, "image/svg+xml"),
+            (axum::http::header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        FAVICON_SVG,
+    )
+        .into_response()
 }
 
 #[derive(Serialize)]

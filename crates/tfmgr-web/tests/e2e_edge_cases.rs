@@ -1341,3 +1341,40 @@ async fn web_e2e_61_list_jobs_refreshes_live_state_and_assigned_machine_from_res
     assert_eq!(job["last_state"], "provision");
     assert_eq!(job["agent_name"], "michael");
 }
+
+#[tokio::test]
+async fn web_e2e_62_serves_canonical_branded_logo_favicon() {
+    let h = LiveWebHarness::start().await;
+    let html = h
+        .http
+        .get(&h.base_url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains(r#"rel="icon" type="image/svg+xml" href="/favicon.svg""#));
+    assert!(html.contains(r#"<img src="/favicon.svg""#));
+
+    for path in ["/favicon.svg", "/favicon.ico"] {
+        let resp = h
+            .http
+            .get(format!("{}{path}", h.base_url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(
+            resp.headers()
+                .get("content-type")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "image/svg+xml"
+        );
+        let svg = resp.text().await.unwrap();
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("#E95420"));
+    }
+}

@@ -1,6 +1,9 @@
 //! Embedded self-contained single-page dashboard HTML/CSS/JS (zero external CDN,
 //! zero raw YAML/JSON shown to the user).
 
+/// Embedded Canonical-branded SVG logo for browser tab favicon and header mark.
+pub const FAVICON_SVG: &str = include_str!("../../../assets/logo.svg");
+
 /// Embedded HTML for the local `tfmgr` web dashboard.
 pub const INDEX_HTML: &str = r#"<!doctype html>
 <html lang="en">
@@ -8,6 +11,8 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Testflinger Desktop — Local Control Panel</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="alternate icon" type="image/svg+xml" href="/favicon.ico" />
   <style>
     :root {
       --bg: #f6f7f9;
@@ -372,7 +377,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
   <header>
     <div class="brand">
       <button id="toggle-assistant-btn" class="toggle-assistant-btn" onclick="toggleAssistantPane()">Hide Assistant TUI</button>
-      <span class="brand-dot"></span>
+      <img src="/favicon.svg" alt="Testflinger Desktop logo" width="28" height="28" style="border-radius:6px; display:block;" />
       <h1>Testflinger Desktop</h1>
     </div>
     <div id="auth-badge" class="header-meta">Connecting to server...</div>

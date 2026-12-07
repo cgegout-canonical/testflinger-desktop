@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Testflinger Desktop">
+  <!-- Canonical Orange tile -->
+  <rect x="2" y="2" width="60" height="60" rx="12" fill="#E95420"/>
+  <!-- Hardware lab ring (Canonical geometric triad) -->
+  <circle cx="32" cy="32" r="20" fill="none" stroke="#FFFFFF" stroke-width="3.2" stroke-opacity="0.92"/>
+  <!-- Three lab node dots at 120-degree intervals -->
+  <circle cx="32" cy="12" r="4.6" fill="#FFFFFF" stroke="#E95420" stroke-width="1.8"/>
+  <circle cx="49.3" cy="42" r="4.6" fill="#FFFFFF" stroke="#E95420" stroke-width="1.8"/>
+  <circle cx="14.7" cy="42" r="4.6" fill="#FFFFFF" stroke="#E95420" stroke-width="1.8"/>
+  <!-- Automated test pass checkmark -->
+  <path d="M23 32.5 L29.5 39 L42 25.5" fill="none" stroke="#FFFFFF" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
