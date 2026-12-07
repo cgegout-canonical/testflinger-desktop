@@ -1,5 +1,6 @@
 //! Core domain logic, persistence, polling, artifacts, and health evaluation for `tfmgr`.
 
+pub mod artifacts;
 pub mod config;
 pub mod error;
 pub mod export;
@@ -7,6 +8,11 @@ pub mod health;
 pub mod poller;
 pub mod storage;
 pub mod validation;
+
+pub use artifacts::{
+    ArchiveEntryInfo, ExtractLimits, download_job_artifacts, extract_archive_safely,
+    list_archive_contents, read_artifact_text, verify_gzip_stream,
+};
 
 pub use config::{default_artifacts_dir, default_data_dir, default_db_path, resolve_server_url};
 pub use error::{CoreError, CoreResult};
