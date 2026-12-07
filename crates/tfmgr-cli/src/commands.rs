@@ -72,6 +72,10 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
             tfmgr_web::run_web_server(client, storage, web_cfg).await?;
             Ok(EXIT_OK)
         }
+        Command::Mcp => {
+            crate::mcp::run_mcp_stdio(client, storage).await?;
+            Ok(EXIT_OK)
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 pub mod cli;
 pub mod commands;
 pub mod exit;
+pub mod mcp;
 
 pub use cli::Cli;
 pub use commands::dispatch;

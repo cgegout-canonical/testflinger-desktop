@@ -101,6 +101,8 @@ pub enum Command {
         #[arg(long)]
         allow_remote: bool,
     },
+    /// Run the local stdio MCP server for coding agents (agy, Codex, Claude Code, OpenCode).
+    Mcp,
 }
 
 /// `tfmgr auth` subcommands.

@@ -409,6 +409,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     <button data-tab="monitor" onclick="showTab('monitor', this)">Live Monitor</button>
     <button data-tab="results" onclick="showTab('results', this)">Results &amp; Files</button>
     <button data-tab="settings" onclick="showTab('settings', this)">Settings</button>
+    <button data-tab="agents-mcp" onclick="showTab('agents-mcp', this)">Agents &amp; MCP</button>
   </nav>
 
   <main>
@@ -756,6 +757,74 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         </div>
         <div id="admin-feedback"></div>
         <div id="admin-table-wrap"></div>
+      </div>
+    </section>
+
+    <!-- TAB 7: AGENTS & MCP -->
+    <section id="agents-mcp">
+      <div class="card">
+        <h2>Connect Local Coding Agents (Skills &amp; Local MCP Server)</h2>
+        <p class="muted">
+          Let your favorite local coding assistant — <strong>Antigravity (agy)</strong>, <strong>Codex</strong>, <strong>Claude Code</strong>, or <strong>OpenCode</strong> — check lab health, submit jobs, inspect results, and manage Testflinger for you.
+        </p>
+        <div class="row-2" style="margin-top:12px;">
+          <div class="alert alert-info" style="margin:0;">
+            <strong>What are Skills?</strong><br/>
+            Short playbooks stored in <code>.agents/skills/</code> that teach your coding agent the exact safe commands, workflows, and security rules for <code>tfmgr</code>.
+          </div>
+          <div class="alert alert-ok" style="margin:0;">
+            <strong>What is the Local MCP Server?</strong><br/>
+            <code>tfmgr mcp</code> runs privately on your machine over stdio so agents can query Testflinger health, queues, jobs, and results directly — without ever exposing tokens.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Choose Your Coding Agent for Step-by-Step Setup</h3>
+        <p class="muted">Select the tool you use to see the exact two-step setup commands.</p>
+        <div class="chips" style="margin: 10px 0 16px;">
+          <button type="button" class="chip" id="agent-tab-agy" onclick="selectAgentGuide('agy')">Antigravity (agy)</button>
+          <button type="button" class="chip" id="agent-tab-codex" onclick="selectAgentGuide('codex')">Codex</button>
+          <button type="button" class="chip" id="agent-tab-claude" onclick="selectAgentGuide('claude')">Claude Code</button>
+          <button type="button" class="chip" id="agent-tab-opencode" onclick="selectAgentGuide('opencode')">OpenCode</button>
+        </div>
+
+        <div id="agent-guide-box"></div>
+      </div>
+
+      <div class="card">
+        <h3>5 Included Skills (in <code>.agents/skills/</code>)</h3>
+        <p class="muted">Once installed, your agent automatically activates the right skill based on what you ask.</p>
+        <table>
+          <thead>
+            <tr><th>Skill Name</th><th>What It Teaches Your Agent</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>tfmgr-auth-and-health</strong></td><td>Signing in, switching Testflinger servers, and checking system, queue, and device health.</td></tr>
+            <tr><td><strong>tfmgr-jobs</strong></td><td>Validating, submitting, tracking, monitoring live logs, cancelling, and resubmitting jobs.</td></tr>
+            <tr><td><strong>tfmgr-results-artifacts</strong></td><td>Reading results, triaging failures, exporting reports, and safely extracting downloaded files.</td></tr>
+            <tr><td><strong>tfmgr-admin-secrets</strong></td><td>Safely saving/deleting secrets via stdin and managing device states &amp; team permissions.</td></tr>
+            <tr><td><strong>tfmgr-ui</strong></td><td>Launching and customizing the interactive TUI and this local Web Dashboard.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>Local MCP Server Tools (<code>tfmgr mcp</code>)</h3>
+        <p class="muted">These read-safe tools are exposed automatically when your agent launches <code>tfmgr mcp</code>.</p>
+        <table>
+          <thead>
+            <tr><th>Tool Name</th><th>Plain-English Purpose</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>testflinger_server_version</code></td><td>Checks whether the Testflinger server is reachable and reports its version.</td></tr>
+            <tr><td><code>testflinger_system_health</code></td><td>Returns live server latency, ready/busy/offline device counts, and queue health warnings.</td></tr>
+            <tr><td><code>testflinger_list_queues</code></td><td>Lists available lab device queues and their descriptions.</td></tr>
+            <tr><td><code>testflinger_list_tracked_jobs</code></td><td>Lists your locally tracked Testflinger jobs (with optional queue or state filter).</td></tr>
+            <tr><td><code>testflinger_job_health</code></td><td>Evaluates current status and health classification (Passed, Failed, Degraded, Healthy) for a job.</td></tr>
+            <tr><td><code>testflinger_job_results</code></td><td>Fetches per-phase exit codes, logs, and device info for a completed or running job.</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </main>
@@ -1341,10 +1410,84 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
     }
 
+    const agentGuides = {
+      agy: {
+        name: 'Antigravity (agy)',
+        skillsNote: 'Antigravity automatically discovers skills inside this repository (.agents/skills/) and globally in ~/.agents/skills/.',
+        skillsCmd: 'mkdir -p ~/.agents/skills && ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.agents/skills/',
+        mcpNote: 'Register `tfmgr mcp` as a local stdio MCP server in your Antigravity MCP config (~/.gemini/antigravity-cli/mcp_config.json):',
+        mcpCmd: 'Command: tfmgr   |   Args: ["mcp"]   |   Transport: stdio\n\nOr add to mcp_config.json:\n"tfmgr": { "command": "tfmgr", "args": ["mcp"] }',
+      },
+      codex: {
+        name: 'OpenAI Codex CLI',
+        skillsNote: 'Codex automatically reads project skills in .agents/skills/ and global skills in ~/.agents/skills/.',
+        skillsCmd: 'mkdir -p ~/.agents/skills && ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.agents/skills/',
+        mcpNote: 'Register the local MCP server with a single Codex command (or in ~/.codex/config.toml):',
+        mcpCmd: 'codex mcp add tfmgr -- tfmgr mcp',
+      },
+      claude: {
+        name: 'Claude Code',
+        skillsNote: 'Link the included skills into ~/.claude/skills/ so Claude Code can use them in any directory:',
+        skillsCmd: 'mkdir -p ~/.claude/skills && ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.claude/skills/',
+        mcpNote: 'Register the local MCP server directly via Claude Code CLI:',
+        mcpCmd: 'claude mcp add tfmgr -- tfmgr mcp',
+      },
+      opencode: {
+        name: 'OpenCode',
+        skillsNote: 'OpenCode reads standard skills from .agents/skills/ in this repo or globally from ~/.agents/skills/:',
+        skillsCmd: 'mkdir -p ~/.agents/skills && ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.agents/skills/',
+        mcpNote: 'Add `tfmgr` as a local stdio MCP server in your opencode.json config:',
+        mcpCmd: 'Type: local   |   Command: ["tfmgr", "mcp"]\n\nIn opencode.json -> "mcp":\n"tfmgr": { "type": "local", "command": ["tfmgr", "mcp"], "enabled": true }',
+      },
+    };
+
+    function copyText(text, btn) {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(() => {
+          const prev = btn.textContent;
+          btn.textContent = 'Copied!';
+          setTimeout(() => { btn.textContent = prev; }, 1400);
+        });
+      }
+    }
+
+    function selectAgentGuide(id) {
+      const g = agentGuides[id] || agentGuides.agy;
+      for (const k of Object.keys(agentGuides)) {
+        const b = document.getElementById('agent-tab-' + k);
+        if (b) {
+          b.style.borderColor = k === id ? 'var(--accent)' : '';
+          b.style.color = k === id ? 'var(--accent)' : '';
+          b.style.background = k === id ? 'var(--accent-soft)' : '';
+        }
+      }
+      const box = document.getElementById('agent-guide-box');
+      if (!box) return;
+      box.innerHTML = `
+        <div style="margin-bottom:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>Step 1 — Install Skills for ${esc(g.name)}</strong>
+            <button class="btn-sec" onclick="copyText(agentGuides['${id}'].skillsCmd, this)">Copy Command</button>
+          </div>
+          <p class="muted" style="margin:4px 0 8px;">${esc(g.skillsNote)}</p>
+          <div class="log-box" style="max-height:110px;">${esc(g.skillsCmd)}</div>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <strong>Step 2 — Connect the Local MCP Server (<code>tfmgr mcp</code>)</strong>
+            <button class="btn-sec" onclick="copyText(agentGuides['${id}'].mcpCmd, this)">Copy Setup</button>
+          </div>
+          <p class="muted" style="margin:4px 0 8px;">${esc(g.mcpNote)}</p>
+          <div class="log-box" style="max-height:140px;">${esc(g.mcpCmd)}</div>
+        </div>
+      `;
+    }
+
     loadAuth();
     loadHealth();
     loadJobs();
     loadLlmSettings();
+    selectAgentGuide('agy');
     connectSse();
   </script>
 </body>

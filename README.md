@@ -197,7 +197,8 @@ Open that URL in your browser to use:
 - **My Jobs** — tracked jobs with plain-English stage pills and one-click Results/Cancel
 - **Live Monitor** — real-time Server-Sent Events stream
 - **Results & Files** — visual step-by-step Pass/Fail cards, SSH hint, and downloadable file list
-- **Secrets & Permissions** — private secret form and role-gated team access table
+- **Settings** — AI Model Settings (OpenAI-compatible endpoint, model, reasoning effort, session-memory API key) + Secrets & Permissions
+- **Agents & MCP** — interactive setup guide for connecting **Antigravity (`agy`)**, **Codex**, **Claude Code**, and **OpenCode** via skills and `tfmgr mcp`
 
 > **Customizing the Web UI design:** The self-contained HTML, CSS, and JS live in [`crates/tfmgr-web/src/assets.rs`](crates/tfmgr-web/src/assets.rs), and the REST/SSE routes live in [`crates/tfmgr-web/src/server.rs`](crates/tfmgr-web/src/server.rs). Edit `assets.rs`, rebuild (`cargo build --bin tfmgr`), and restart `tfmgr web`.
 
@@ -229,6 +230,15 @@ This repository ships ready-to-use agent skills under [`.agents/skills/`](.agent
 | [`tfmgr-results-artifacts`](.agents/skills/tfmgr-results-artifacts/SKILL.md) | Results export (JSON/text/Markdown), failure triage, streaming artifact download & safe extraction |
 | [`tfmgr-admin-secrets`](.agents/skills/tfmgr-admin-secrets/SKILL.md) | Stdin-only secrets management, agent state updates, and client permissions |
 | [`tfmgr-ui`](.agents/skills/tfmgr-ui/SKILL.md) | Running and customizing the `tfmgr tui` terminal UI and `tfmgr web` local dashboard |
+
+### Connecting the Local MCP Server (`tfmgr mcp`)
+
+`tfmgr mcp` runs a local stdio Model Context Protocol (MCP) server exposing read-safe Testflinger tools (`testflinger_server_version`, `testflinger_system_health`, `testflinger_list_queues`, `testflinger_list_tracked_jobs`, `testflinger_job_health`, `testflinger_job_results`):
+
+- **Codex**: `codex mcp add tfmgr -- tfmgr mcp`
+- **Claude Code**: `claude mcp add tfmgr -- tfmgr mcp`
+- **Antigravity (`agy`)**: add `"tfmgr": { "command": "tfmgr", "args": ["mcp"] }` to `~/.gemini/antigravity-cli/mcp_config.json`
+- **OpenCode**: add `"tfmgr": { "type": "local", "command": ["tfmgr", "mcp"], "enabled": true }` under `"mcp"` in `opencode.json`
 
 ### Installing Skills Globally for Your Agent
 

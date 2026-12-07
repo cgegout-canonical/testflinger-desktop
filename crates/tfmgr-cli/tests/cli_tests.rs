@@ -340,3 +340,49 @@ async fn cli_job_monitor_exit_codes_for_passed_failed_and_cancelled() {
     .await;
     assert_eq!(r3.unwrap(), EXIT_JOB_CANCELLED);
 }
+
+#[tokio::test]
+async fn mcp_stdio_initialize_list_and_call_tool() {
+    let server = MockServer::start().await;
+    let tmp = TempDir::new().unwrap();
+
+    Mock::given(method("GET"))
+        .and(path("/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Testflinger Server v1.5.0"))
+        .mount(&server)
+        .await;
+
+    let cfg = testflinger_api::ClientConfig::new(&server.uri()).unwrap();
+    let client = testflinger_api::TestflingerClient::with_config_dir(cfg, tmp.path()).unwrap();
+    let storage = tfmgr_core::Storage::open_in_memory().unwrap();
+
+    let init = tfmgr_cli::mcp::handle_mcp_line(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+        &client,
+        &storage,
+    )
+    .await
+    .unwrap();
+    assert_eq!(init["result"]["serverInfo"]["name"], "tfmgr-mcp");
+
+    let tools = tfmgr_cli::mcp::handle_mcp_line(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#,
+        &client,
+        &storage,
+    )
+    .await
+    .unwrap();
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 6);
+
+    let call = tfmgr_cli::mcp::handle_mcp_line(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"testflinger_server_version","arguments":{}}}"#,
+        &client,
+        &storage,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        call["result"]["content"][0]["text"],
+        "Testflinger Server v1.5.0"
+    );
+}
