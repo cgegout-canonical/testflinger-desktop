@@ -87,6 +87,12 @@ pub enum Command {
         #[command(subcommand)]
         action: HealthCommand,
     },
+    /// Show what is currently running (web dashboard, server, auth, AI model, and tracked jobs).
+    Status {
+        /// Default local web dashboard port to probe if no runtime state file is present.
+        #[arg(long, default_value_t = 8181)]
+        port: u16,
+    },
     /// Launch the interactive terminal UI.
     Tui,
     /// Start the local web dashboard.

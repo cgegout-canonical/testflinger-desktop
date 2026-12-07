@@ -1378,3 +1378,16 @@ async fn web_e2e_62_serves_canonical_branded_logo_favicon() {
         assert!(svg.contains("#E95420"));
     }
 }
+
+#[tokio::test]
+async fn web_e2e_63_bind_with_fallback_picks_next_free_port_when_occupied() {
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let occupied_port = occupied.local_addr().unwrap().port();
+
+    let (_fallback_listener, bound_port, fell_back) =
+        tfmgr_web::bind_with_fallback("127.0.0.1", occupied_port)
+            .await
+            .unwrap();
+    assert!(fell_back);
+    assert_ne!(bound_port, occupied_port);
+}

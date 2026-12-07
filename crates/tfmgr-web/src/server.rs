@@ -101,6 +101,76 @@ pub fn build_router(state: Arc<WebState>) -> Router {
         .with_state(state)
 }
 
+/// Non-secret metadata recorded while `tfmgr web` is running so `tfmgr status`
+/// can report which local dashboard instance is active.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebRuntimeRecord {
+    /// Process ID of the running `tfmgr web` instance.
+    pub pid: u32,
+    /// Bound host address.
+    pub host: String,
+    /// Bound TCP port.
+    pub port: u16,
+    /// RFC 3339 UTC timestamp when the server started.
+    pub started_at: String,
+}
+
+/// Default path for the non-secret web runtime state file (`web-runtime.json`).
+#[must_use]
+pub fn default_runtime_state_path(artifacts_root: &std::path::Path) -> PathBuf {
+    artifacts_root
+        .parent()
+        .map(|p| p.join("web-runtime.json"))
+        .unwrap_or_else(|| artifacts_root.join("web-runtime.json"))
+}
+
+/// Read the last recorded web runtime state, if present and valid JSON.
+#[must_use]
+pub fn read_web_runtime_record(path: &std::path::Path) -> Option<WebRuntimeRecord> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+struct RuntimeFileGuard(PathBuf);
+
+impl Drop for RuntimeFileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Bind `host:preferred_port`, automatically falling back to the next free port
+/// (`preferred_port + 1 ..= preferred_port + 20`, then OS-assigned `:0`) when
+/// `preferred_port` is already in use.
+pub async fn bind_with_fallback(
+    host: &str,
+    preferred_port: u16,
+) -> Result<(tokio::net::TcpListener, u16, bool), std::io::Error> {
+    let primary = format!("{host}:{preferred_port}");
+    match tokio::net::TcpListener::bind(&primary).await {
+        Ok(listener) => {
+            let port = listener.local_addr()?.port();
+            return Ok((listener, port, false));
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::AddrInUse && preferred_port > 0 => {}
+        Err(err) => return Err(err),
+    }
+
+    for offset in 1..=20u16 {
+        if let Some(candidate) = preferred_port.checked_add(offset) {
+            let addr = format!("{host}:{candidate}");
+            if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {
+                let port = listener.local_addr()?.port();
+                return Ok((listener, port, true));
+            }
+        }
+    }
+
+    let listener = tokio::net::TcpListener::bind(format!("{host}:0")).await?;
+    let port = listener.local_addr()?.port();
+    Ok((listener, port, true))
+}
+
 /// Start the local web dashboard server, printing the tokenized launch URL.
 pub async fn run_web_server(
     client: TestflingerClient,
@@ -110,15 +180,24 @@ pub async fn run_web_server(
     validate_bind_host(&config.host, config.allow_remote)
         .map_err(tfmgr_core::CoreError::Validation)?;
 
+    let (listener, bound_port, fell_back) = bind_with_fallback(&config.host, config.port).await?;
+    if fell_back {
+        eprintln!(
+            "Note: port {} is already in use; bound web dashboard to port {} instead.",
+            config.port, bound_port
+        );
+    }
+
     if config.allow_remote {
         eprintln!(
             "WARNING: --allow-remote enabled; binding dashboard on {}:{}. Ensure network access is trusted.",
-            config.host, config.port
+            config.host, bound_port
         );
     }
 
     let token = config.session_token.unwrap_or_else(generate_session_token);
-    let authority = format!("{}:{}", config.host, config.port);
+    let authority = format!("{}:{}", config.host, bound_port);
+    let runtime_path = default_runtime_state_path(&config.artifacts_root);
     let coordinator = PollingCoordinator::new(
         client.clone(),
         storage.clone(),
@@ -149,8 +228,21 @@ pub async fn run_web_server(
         llm_settings: Arc::new(tokio::sync::RwLock::new(initial_llm)),
     });
 
+    if let Some(parent) = runtime_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let rec = WebRuntimeRecord {
+        pid: std::process::id(),
+        host: config.host.clone(),
+        port: bound_port,
+        started_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&rec) {
+        let _ = std::fs::write(&runtime_path, json);
+    }
+    let _runtime_guard = RuntimeFileGuard(runtime_path);
+
     let app = build_router(state);
-    let listener = tokio::net::TcpListener::bind(&authority).await?;
     eprintln!("tfmgr web dashboard listening at http://{authority}/?token={token}");
 
     axum::serve(listener, app)

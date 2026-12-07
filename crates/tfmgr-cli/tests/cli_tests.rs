@@ -386,3 +386,60 @@ async fn mcp_stdio_initialize_list_and_call_tool() {
         "Testflinger Server v1.5.0"
     );
 }
+
+#[tokio::test]
+async fn cli_status_reports_running_and_stopped_states() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("tfmgr.db");
+    let cfg_dir = dir.path().join("cfg");
+    let art_dir = dir.path().join("artifacts");
+    let db_s = db.to_str().unwrap();
+    let cfg_s = cfg_dir.to_str().unwrap();
+    let art_s = art_dir.to_str().unwrap();
+
+    // Bind an ephemeral port and drop it to find a free port for the stopped check.
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let free_port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let free_port_s = free_port.to_string();
+
+    let (code, text_out) = run_cmd(&[
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--artifacts-dir",
+        art_s,
+        "status",
+        "--port",
+        &free_port_s,
+    ])
+    .await;
+    assert_eq!(code.unwrap(), EXIT_OK);
+    assert!(text_out.contains("Testflinger Desktop Status"));
+    assert!(text_out.contains("stopped"));
+
+    // Now hold a live TCP listener on a port and verify `--json status` reports running: true.
+    let live = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let live_port = live.local_addr().unwrap().port();
+    let live_port_s = live_port.to_string();
+
+    let (code2, json_out) = run_cmd(&[
+        "--json",
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--artifacts-dir",
+        art_s,
+        "status",
+        "--port",
+        &live_port_s,
+    ])
+    .await;
+    assert_eq!(code2.unwrap(), EXIT_OK);
+    let v: serde_json::Value = serde_json::from_str(&json_out).unwrap();
+    assert_eq!(v["web_dashboard"]["running"], true);
+    assert_eq!(v["web_dashboard"]["port"], live_port);
+    drop(live);
+}

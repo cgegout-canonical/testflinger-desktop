@@ -53,6 +53,18 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
         Command::Secret { action } => handle_secret(action, &client, cli.json, out).await,
         Command::Admin { action } => handle_admin(action, &client, cli.json, out).await,
         Command::Health { action } => handle_health(action, &client, &storage, cli.json, out).await,
+        Command::Status { port } => {
+            handle_status(
+                port,
+                &client,
+                &storage,
+                &db_path,
+                &artifacts_root,
+                cli.json,
+                out,
+            )
+            .await
+        }
         Command::Tui => {
             tfmgr_tui::run_tui(client, storage, &artifacts_root).await?;
             Ok(EXIT_OK)
@@ -1140,4 +1152,200 @@ fn read_secret_input(prompt: &str, from_stdin: bool) -> Result<SecretString> {
         bail!("secret value must not be empty");
     }
     Ok(SecretString::new(raw))
+}
+
+async fn tcp_probe(host: &str, port: u16) -> bool {
+    let addr = format!("{host}:{port}");
+    matches!(
+        tokio::time::timeout(
+            Duration::from_millis(300),
+            tokio::net::TcpStream::connect(&addr)
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+fn parse_local_endpoint_host_port(endpoint_url: &str) -> Option<(String, u16)> {
+    let parsed = url::Url::parse(endpoint_url).ok()?;
+    let host = parsed.host_str()?;
+    if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+        return None;
+    }
+    let port = parsed.port_or_known_default()?;
+    Some((host.to_owned(), port))
+}
+
+async fn handle_status<W: Write>(
+    default_port: u16,
+    client: &TestflingerClient,
+    storage: &Storage,
+    db_path: &Path,
+    artifacts_root: &Path,
+    json: bool,
+    out: &mut W,
+) -> Result<i32> {
+    let runtime_path = tfmgr_web::default_runtime_state_path(artifacts_root);
+    let recorded = tfmgr_web::read_web_runtime_record(&runtime_path);
+
+    let (web_running, web_host, web_port, web_pid, web_started_at, web_note) = match recorded {
+        Some(rec) if tcp_probe(&rec.host, rec.port).await => (
+            true,
+            rec.host,
+            rec.port,
+            Some(rec.pid),
+            Some(rec.started_at),
+            "managed by this installation".to_owned(),
+        ),
+        _ => {
+            if tcp_probe("127.0.0.1", default_port).await {
+                (
+                    true,
+                    "127.0.0.1".to_owned(),
+                    default_port,
+                    None,
+                    None,
+                    "port active (external or another instance)".to_owned(),
+                )
+            } else {
+                (
+                    false,
+                    "127.0.0.1".to_owned(),
+                    default_port,
+                    None,
+                    None,
+                    format!("not running (port {default_port} available)"),
+                )
+            }
+        }
+    };
+
+    let auth_status = client.auth().status().await.ok();
+    let llm_prefs = storage.get_llm_preferences().unwrap_or_default();
+    let local_llm_reachable = match llm_prefs.endpoint_url.as_deref() {
+        Some(url) => match parse_local_endpoint_host_port(url) {
+            Some((h, p)) => Some(tcp_probe(&h, p).await),
+            None => None,
+        },
+        None => None,
+    };
+
+    let jobs = storage
+        .list_jobs(&JobFilter {
+            server_url: Some(client.server_url().to_string()),
+            ..Default::default()
+        })
+        .unwrap_or_default();
+    let active_jobs = jobs
+        .iter()
+        .filter(|j| {
+            !matches!(
+                j.last_state
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("complete" | "completed" | "cancelled" | "canceled" | "failed")
+            )
+        })
+        .count();
+
+    if json {
+        let payload = serde_json::json!({
+            "web_dashboard": {
+                "running": web_running,
+                "url": format!("http://{web_host}:{web_port}"),
+                "host": web_host,
+                "port": web_port,
+                "pid": web_pid,
+                "started_at": web_started_at,
+                "note": web_note,
+            },
+            "server": {
+                "url": client.server_url(),
+                "authenticated": auth_status.as_ref().map(|a| a.authenticated).unwrap_or(false),
+                "client_id": auth_status.as_ref().and_then(|a| a.client_id.clone()),
+                "role": auth_status.as_ref().and_then(|a| a.claims.as_ref().map(|c| c.role.to_string())),
+            },
+            "ai_model": {
+                "endpoint_url": llm_prefs.endpoint_url,
+                "model": llm_prefs.model,
+                "reasoning_effort": llm_prefs.reasoning_effort,
+                "local_endpoint_reachable": local_llm_reachable,
+            },
+            "tracked_jobs": {
+                "total": jobs.len(),
+                "active": active_jobs,
+            },
+            "paths": {
+                "database": db_path.display().to_string(),
+                "artifacts": artifacts_root.display().to_string(),
+            }
+        });
+        writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
+        return Ok(EXIT_OK);
+    }
+
+    writeln!(out, "Testflinger Desktop Status")?;
+    writeln!(out, "--------------------------")?;
+    if web_running {
+        let pid_str = web_pid.map(|p| format!(", pid {p}")).unwrap_or_default();
+        writeln!(
+            out,
+            "Web Dashboard : running at http://{web_host}:{web_port}{pid_str} ({web_note})"
+        )?;
+    } else {
+        writeln!(out, "Web Dashboard : stopped ({web_note})")?;
+    }
+    writeln!(
+        out,
+        "TUI / MCP     : on-demand (run `testflinger-desktop tui` or `testflinger-desktop mcp`)"
+    )?;
+    match &auth_status {
+        Some(a) if a.authenticated => {
+            let who = a.client_id.as_deref().unwrap_or("authenticated");
+            let role = a
+                .claims
+                .as_ref()
+                .map(|c| format!(" ({})", c.role))
+                .unwrap_or_default();
+            writeln!(
+                out,
+                "Server & Auth : {} — signed in as {who}{role}",
+                client.server_url()
+            )?;
+        }
+        _ => {
+            writeln!(
+                out,
+                "Server & Auth : {} — not signed in",
+                client.server_url()
+            )?;
+        }
+    }
+    let model_label = llm_prefs.model.as_deref().unwrap_or("Built-in assistant");
+    let effort_label = llm_prefs.reasoning_effort.as_deref().unwrap_or("default");
+    let llm_reach = match local_llm_reachable {
+        Some(true) => " [local endpoint reachable]",
+        Some(false) => " [local endpoint not running]",
+        None => "",
+    };
+    if let Some(url) = llm_prefs.endpoint_url.as_deref() {
+        writeln!(
+            out,
+            "AI Model      : {model_label} (effort: {effort_label}) via {url}{llm_reach}"
+        )?;
+    } else {
+        writeln!(
+            out,
+            "AI Model      : {model_label} (effort: {effort_label})"
+        )?;
+    }
+    writeln!(
+        out,
+        "Tracked Jobs  : {} total ({} active)",
+        jobs.len(),
+        active_jobs
+    )?;
+    writeln!(out, "Database      : {}", db_path.display())?;
+    Ok(EXIT_OK)
 }
