@@ -1517,11 +1517,21 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       btn.textContent = isHidden ? 'Open Assistant TUI' : 'Hide Assistant TUI';
     }
 
-    function appendChat(role, text) {
+    function appendChat(role, text, engine) {
       const box = document.getElementById('assistant-messages');
       const div = document.createElement('div');
       div.className = 'msg ' + (role === 'user' ? 'msg-user' : 'msg-bot');
-      div.textContent = text;
+      if (role !== 'user' && engine) {
+        const tag = document.createElement('div');
+        tag.style.cssText = 'font-size:0.7rem; color:#8b949e; margin-bottom:4px;';
+        tag.textContent = engine.startsWith('llm:') ? `Model: ${engine.slice(4)}` : 'Built-in assistant';
+        div.appendChild(tag);
+        const body = document.createElement('div');
+        body.textContent = text;
+        div.appendChild(body);
+      } else {
+        div.textContent = text;
+      }
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
     }
@@ -1663,7 +1673,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           body: JSON.stringify({ message: msg }),
         });
         const data = await r.json();
-        appendChat('bot', data.reply || 'Done.');
+        appendChat('bot', data.reply || 'Done.', data.engine);
 
         if (data.action) {
           if (data.action.type === 'switch_tab') {

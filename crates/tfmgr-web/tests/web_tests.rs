@@ -233,6 +233,35 @@ async fn web_routes_index_jobs_health_and_sse() {
     assert_eq!(chat["action"]["type"], "prefill_job");
     assert_eq!(chat["action"]["job_queue"], "mir-intel-noble");
 
+    // Regression: asking which AI models are available must NOT be hijacked as a device queue query
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/assistant/chat")
+                .header("host", "127.0.0.1:8080")
+                .header("x-session-token", "tok-secret-123")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "message": "tell me which AI models are available to power this chat"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+        .await
+        .unwrap();
+    let ai_chat: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let reply = ai_chat["reply"].as_str().unwrap();
+    assert!(reply.contains("Google Gemini") && reply.contains("OpenRouter"));
+    assert!(!reply.contains("Ready device queues"));
+
     // Settings -> AI Model Settings saves endpoint/model/effort/key and NEVER leaks API key
     let resp = app
         .clone()

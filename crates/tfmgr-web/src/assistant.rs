@@ -298,9 +298,22 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
     }
 
     let lower = text.to_ascii_lowercase();
+    let llm_cfg = state.llm_settings.read().await.clone();
 
-    // 1. Direct Testflinger operational intents (fast, accurate, zero API key needed).
-    if lower.contains("health") || (lower.contains("status") && lower.contains("system")) {
+    // 1. Explicit, unambiguous Testflinger UI actions (never hijack unrelated questions).
+    let asks_about_ai = lower.contains("ai model")
+        || lower.contains("llm")
+        || lower.contains("which model")
+        || lower.contains("what model")
+        || (lower.contains("model") && lower.contains("chat"));
+
+    if !asks_about_ai
+        && (lower.contains("system health")
+            || lower == "health"
+            || lower == "check health"
+            || (lower.contains("health")
+                && (lower.contains("server") || lower.contains("lab") || lower.contains("check"))))
+    {
         return match state.coordinator.poll_system_health_once().await {
             Ok(h) => {
                 let ready = h.agent_state_counts.get("waiting").copied().unwrap_or(0);
@@ -333,10 +346,19 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
         };
     }
 
-    if lower.contains("queue")
-        || lower.contains("device")
-        || lower.contains("available")
-        || lower.contains("ready")
+    let asks_about_devices = !asks_about_ai
+        && (lower.contains("queue")
+            || lower.contains("device")
+            || lower.contains("machine")
+            || lower.contains("agent")
+            || lower.contains("hardware"));
+
+    if asks_about_devices
+        && (lower.contains("ready")
+            || lower.contains("available")
+            || lower.contains("find")
+            || lower.contains("list")
+            || lower.contains("show"))
     {
         if let Ok(agents) = state.client.get_all_agents().await {
             let filter_kw = extract_keyword(
@@ -381,7 +403,8 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
         }
     }
 
-    if lower.contains("my job") || lower.contains("list job") || lower == "jobs" {
+    if !asks_about_ai && (lower.contains("my job") || lower.contains("list job") || lower == "jobs")
+    {
         let jobs = state
             .storage
             .list_jobs(&JobFilter {
@@ -416,10 +439,12 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
         };
     }
 
-    if lower.contains("prepare")
-        || lower.contains("create")
-        || lower.contains("new job")
-        || lower.contains("run ")
+    if !asks_about_ai
+        && lower.contains("job")
+        && (lower.contains("prepare")
+            || lower.contains("create")
+            || lower.contains("new ")
+            || lower.contains("run "))
     {
         let queue = extract_queue_name(text).unwrap_or_else(|| "mir-intel-noble".to_owned());
         let distro = if lower.contains("jammy") || lower.contains("22.04") {
@@ -451,7 +476,9 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
         };
     }
 
-    if lower.contains("who am i") || lower.contains("auth") || lower.contains("account") {
+    if !asks_about_ai
+        && (lower.contains("who am i") || lower == "auth" || lower.contains("my account"))
+    {
         if let Ok(st) = state.client.auth().status().await {
             let reply = format!(
                 "Account Status:\n• Server: {}\n• Signed in: {}\n• Account: {}\n• Role: {}",
@@ -470,7 +497,6 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
     }
 
     // 2. If LLM settings are configured in Settings (or env), forward with live context.
-    let llm_cfg = state.llm_settings.read().await.clone();
     if let Some(url) = llm_cfg.endpoint_url.as_deref() {
         let model = llm_cfg.model.as_deref().unwrap_or("llama3.2");
         return call_openai_compatible_llm(
@@ -484,9 +510,26 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
         .await;
     }
 
-    // 3. Helpful built-in guidance when no external LLM is configured.
+    // 3. Built-in answer for AI model questions when no external LLM endpoint is saved yet.
+    if asks_about_ai {
+        let active_model = llm_cfg
+            .model
+            .as_deref()
+            .unwrap_or("Built-in Testflinger Assistant");
+        return AssistantChatResponse {
+            reply: format!(
+                "Current setting: {active_model} (no external endpoint URL saved yet).\n\nSupported OpenAI-compatible providers in Settings → AI Model Settings:\n• Google Gemini: gemini-2.5-flash, gemini-2.5-pro\n• OpenRouter: google/gemini-2.5-flash, openai/gpt-4o-mini (or any OpenRouter model)\n• OpenAI: gpt-4o-mini, o3-mini\n• Local Ollama: llama3.2, qwen2.5-coder (or any local model)\n\nOpen Settings → AI Model Settings, pick a provider preset, enter your API key (if needed), and click Save Model Settings."
+            ),
+            engine: "built-in".to_owned(),
+            action: Some(AssistantAction::SwitchTab {
+                tab: "settings".to_owned(),
+            }),
+        };
+    }
+
+    // 4. Helpful built-in guidance when no external LLM is configured.
     AssistantChatResponse {
-        reply: "I can help you manage Testflinger directly! Try asking:\n• \"Check system health\"\n• \"Find ready intel queues\"\n• \"Prepare a noble job on mir-intel-noble\"\n• \"List my jobs\"\n• \"Who am I?\"\n\nTip: To connect an OpenAI-compatible LLM (or local Ollama) for free-form chat, open the Settings tab → AI Model Settings.".to_owned(),
+        reply: "I can help you manage Testflinger directly! Try asking:\n• \"Check system health\"\n• \"Find ready intel queues\"\n• \"Prepare a noble job on mir-intel-noble\"\n• \"List my jobs\"\n• \"Who am I?\"\n\nTip: To connect an OpenAI-compatible LLM (Google Gemini, OpenRouter, OpenAI, or local Ollama) for free-form chat, open the Settings tab → AI Model Settings.".to_owned(),
         engine: "built-in".to_owned(),
         action: None,
     }
@@ -508,9 +551,11 @@ async fn call_openai_compatible_llm(
         })
         .unwrap_or_default();
     let context = format!(
-        "You are the friendly Testflinger Desktop assistant helping a non-technical user manage Testflinger at {}. They currently have {} tracked job(s). Answer concisely in plain English without dumping raw YAML or JSON.",
+        "You are the friendly Testflinger Desktop assistant helping a non-technical user manage Testflinger at {}. They currently have {} tracked job(s). You are currently running on model '{}' via '{}'. Testflinger Desktop supports any OpenAI-compatible endpoint (Google Gemini, OpenRouter, OpenAI, and Local Ollama) configured in Settings -> AI Model Settings, with presets including gemini-2.5-flash, gemini-2.5-pro, google/gemini-2.5-flash, openai/gpt-4o-mini, gpt-4o-mini, o3-mini, llama3.2, and qwen2.5-coder. Answer concisely in plain English without dumping raw YAML or JSON.",
         state.client.server_url(),
-        tracked.len()
+        tracked.len(),
+        model,
+        url,
     );
 
     let mut payload = serde_json::json!({
