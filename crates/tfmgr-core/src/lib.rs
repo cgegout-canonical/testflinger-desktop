@@ -25,7 +25,7 @@ pub use health::{
 pub use poller::{LogChunk, PollEvent, PollPolicy, PollingCoordinator};
 pub use storage::{
     ArtifactRecord, HealthSnapshotRecord, JobFilter, JobTemplate, LATEST_SCHEMA_VERSION,
-    PhaseTiming, ServerProfile, Storage, TrackedJob,
+    LlmPreferences, PhaseTiming, ServerProfile, Storage, TrackedJob,
 };
 pub use testflinger_api::DEFAULT_SERVER_URL;
 pub use validation::{

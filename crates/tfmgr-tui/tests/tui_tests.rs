@@ -123,6 +123,18 @@ fn key_navigation_confirmation_and_poll_events() {
     state.handle_key(key(KeyCode::Esc));
     assert!(state.assistant_open && !state.assistant_focused);
 
+    // Model (`m`) and Effort (`e`) cycle and emit SaveLlmPreferences for SQLite sync
+    assert!(matches!(
+        state.handle_key(key(KeyCode::Char('m'))),
+        TuiCommand::SaveLlmPreferences(_)
+    ));
+    assert_eq!(state.llm_prefs.model.as_deref(), Some("gpt-4o-mini"));
+    assert!(matches!(
+        state.handle_key(key(KeyCode::Char('e'))),
+        TuiCommand::SaveLlmPreferences(_)
+    ));
+    assert_eq!(state.llm_prefs.reasoning_effort.as_deref(), Some("low"));
+
     // Quit
     assert_eq!(state.handle_key(key(KeyCode::Char('q'))), TuiCommand::Quit);
 }

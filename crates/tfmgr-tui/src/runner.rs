@@ -180,6 +180,12 @@ pub async fn run_tui(
                         .assistant_messages
                         .push(("Assistant".to_owned(), reply));
                 }
+                TuiCommand::SaveLlmPreferences(prefs) => {
+                    if let Err(err) = storage.set_llm_preferences(&prefs) {
+                        state.status_message =
+                            format!("Could not save AI model preferences: {err}");
+                    }
+                }
             }
         }
     }
@@ -213,6 +219,9 @@ async fn refresh_state(
         && let Ok(perms) = client.get_all_client_permissions().await
     {
         state.client_permissions = perms;
+    }
+    if let Ok(prefs) = storage.get_llm_preferences() {
+        state.llm_prefs = prefs;
     }
     state.status_message = "Refreshed.".to_owned();
 }

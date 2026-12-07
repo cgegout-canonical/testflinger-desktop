@@ -81,6 +81,7 @@ pub fn build_router(state: Arc<WebState>) -> Router {
             "/settings/llm",
             get(api_get_llm_settings).post(api_update_llm_settings),
         )
+        .route("/settings/llm/test", post(api_test_llm_settings))
         .route("/assistant/chat", post(api_assistant_chat))
         .route("/events", get(api_sse_events))
         .layer(middleware::from_fn_with_state(
@@ -123,6 +124,19 @@ pub async fn run_web_server(
         HealthThresholds::default(),
     );
 
+    let mut initial_llm = crate::assistant::LlmSettings::from_env();
+    if let Ok(db_prefs) = storage.get_llm_preferences() {
+        if db_prefs.endpoint_url.is_some() {
+            initial_llm.endpoint_url = db_prefs.endpoint_url;
+        }
+        if db_prefs.model.is_some() {
+            initial_llm.model = db_prefs.model;
+        }
+        if db_prefs.reasoning_effort.is_some() {
+            initial_llm.reasoning_effort = db_prefs.reasoning_effort;
+        }
+    }
+
     let state = Arc::new(WebState {
         client,
         storage,
@@ -130,9 +144,7 @@ pub async fn run_web_server(
         artifacts_root: config.artifacts_root,
         expected_authority: authority.clone(),
         session_token: token.clone(),
-        llm_settings: Arc::new(tokio::sync::RwLock::new(
-            crate::assistant::LlmSettings::from_env(),
-        )),
+        llm_settings: Arc::new(tokio::sync::RwLock::new(initial_llm)),
     });
 
     let app = build_router(state);
@@ -605,7 +617,17 @@ async fn api_delete_secret(
 }
 
 async fn api_get_llm_settings(State(state): State<Arc<WebState>>) -> Response {
-    let guard = state.llm_settings.read().await;
+    let mut guard = state.llm_settings.write().await;
+    // Sync non-secret preferences from SQLite so changes made in `tfmgr tui` appear immediately.
+    if let Ok(db_prefs) = state.storage.get_llm_preferences() {
+        if db_prefs.endpoint_url.is_some() {
+            guard.endpoint_url = db_prefs.endpoint_url;
+        }
+        if db_prefs.model.is_some() {
+            guard.model = db_prefs.model;
+        }
+        guard.reasoning_effort = db_prefs.reasoning_effort;
+    }
     Json(guard.to_safe_view()).into_response()
 }
 
@@ -633,7 +655,25 @@ async fn api_update_llm_settings(
         guard.api_key = Some(SecretString::new(key.trim()));
     }
 
+    // Persist non-secret preferences to SQLite for synchronization with `tfmgr tui`.
+    let _ = state
+        .storage
+        .set_llm_preferences(&tfmgr_core::LlmPreferences {
+            endpoint_url: guard.endpoint_url.clone(),
+            model: guard.model.clone(),
+            reasoning_effort: guard.reasoning_effort.clone(),
+        });
+
     Json(guard.to_safe_view()).into_response()
+}
+
+async fn api_test_llm_settings(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<crate::assistant::TestLlmSettingsRequest>,
+) -> Response {
+    let saved = state.llm_settings.read().await.clone();
+    let result = crate::assistant::test_llm_connection(&saved, body).await;
+    Json(result).into_response()
 }
 
 async fn api_assistant_chat(

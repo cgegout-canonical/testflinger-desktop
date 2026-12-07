@@ -381,28 +381,42 @@ fn phase_label(phase: TestPhase) -> &'static str {
 }
 
 fn render_admin_secrets(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
-    let llm_url = std::env::var("TFMGR_LLM_URL")
-        .ok()
+    let llm_url = state
+        .llm_prefs
+        .endpoint_url
+        .clone()
+        .or_else(|| std::env::var("TFMGR_LLM_URL").ok())
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "Built-in Testflinger Assistant (no external LLM)".to_owned());
-    let llm_model = std::env::var("TFMGR_LLM_MODEL")
-        .ok()
+    let llm_model = state
+        .llm_prefs
+        .model
+        .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Default".to_owned());
-    let llm_effort = std::env::var("TFMGR_LLM_EFFORT")
-        .ok()
+        .unwrap_or("Built-in / Default");
+    let llm_effort = state
+        .llm_prefs
+        .reasoning_effort
+        .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Default".to_owned());
+        .unwrap_or("Default / Off");
 
     let mut lines = vec![
         Line::from(Span::styled(
-            "AI Model Settings",
+            "AI Model Settings (synced with Web UI Settings)",
             Style::default().add_modifier(Modifier::BOLD),
         )),
         Line::from(format!("  Endpoint: {llm_url}")),
-        Line::from(format!("  Model:    {llm_model}  |  Effort: {llm_effort}")),
+        Line::from(Span::styled(
+            format!("  Model:    {llm_model}   [press `m` to cycle]"),
+            Style::default().fg(Color::Cyan),
+        )),
+        Line::from(Span::styled(
+            format!("  Effort:   {llm_effort}   [press `e` to cycle]"),
+            Style::default().fg(Color::Cyan),
+        )),
         Line::from(
-            "  Configure endpoints, models, reasoning effort, and API keys in `tfmgr web` -> Settings.",
+            "  Configure custom endpoint URLs and session API keys in `tfmgr web` -> Settings.",
         ),
         Line::from(""),
         Line::from(Span::styled(
@@ -564,8 +578,33 @@ fn render_help_modal(frame: &mut Frame<'_>) {
 fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(4), Constraint::Length(3)])
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(4),
+            Constraint::Length(3),
+        ])
         .split(area);
+
+    let model_lbl = state
+        .llm_prefs
+        .model
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Built-in");
+    let effort_lbl = state
+        .llm_prefs
+        .reasoning_effort
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Auto");
+    let header = Paragraph::new(format!("Model: {model_lbl} (m) | Effort: {effort_lbl} (e)"))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" AI Model (synced) ")
+                .border_style(Style::default().fg(Color::Cyan)),
+        );
+    frame.render_widget(header, chunks[0]);
 
     let mut lines: Vec<Line<'_>> = Vec::new();
     for (who, text) in &state.assistant_messages {
@@ -592,7 +631,7 @@ fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
                 .border_style(Style::default().fg(Color::Cyan)),
         )
         .wrap(Wrap { trim: false });
-    frame.render_widget(history, chunks[0]);
+    frame.render_widget(history, chunks[1]);
 
     let cursor = if state.assistant_focused { "█" } else { "" };
     let input = Paragraph::new(format!("> {}{cursor}", state.assistant_input)).block(
@@ -601,7 +640,7 @@ fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
             .title(if state.assistant_focused {
                 " Type plain English (Enter=Send, Esc=Done) "
             } else {
-                " Press `a` to focus/hide "
+                " Esc done | m: model | e: effort | a: hide "
             })
             .border_style(Style::default().fg(if state.assistant_focused {
                 Color::Yellow
@@ -609,7 +648,7 @@ fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
                 Color::DarkGray
             })),
     );
-    frame.render_widget(input, chunks[1]);
+    frame.render_widget(input, chunks[2]);
 }
 
 fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {

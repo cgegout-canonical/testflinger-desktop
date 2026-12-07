@@ -12,7 +12,20 @@ use testflinger_api::{JobResultsResponse, LogType, TestPhase};
 use std::os::unix::fs::PermissionsExt;
 
 /// Current schema version.
-pub const LATEST_SCHEMA_VERSION: i64 = 2;
+pub const LATEST_SCHEMA_VERSION: i64 = 3;
+
+/// Non-secret AI model preferences synchronized between Web UI and TUI via SQLite.
+///
+/// API keys are intentionally excluded and stay in process memory only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LlmPreferences {
+    /// OpenAI-compatible chat completions endpoint URL.
+    pub endpoint_url: Option<String>,
+    /// Selected model name (e.g., `gpt-4o-mini`, `o3-mini`, `llama3.2`).
+    pub model: Option<String>,
+    /// Selected reasoning effort (`low`, `medium`, `high`, or `None` for default/off).
+    pub reasoning_effort: Option<String>,
+}
 
 /// Server profile stored in SQLite.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -722,6 +735,54 @@ impl Storage {
         )?;
         Ok(deleted)
     }
+
+    // --- Synchronized Non-Secret App Settings ---
+
+    /// Read non-secret AI model preferences shared between TUI and Web UI.
+    pub fn get_llm_preferences(&self) -> CoreResult<LlmPreferences> {
+        let conn = self.lock_conn()?;
+        let mut prefs = LlmPreferences::default();
+        let mut stmt = conn.prepare(
+            "SELECT key, value FROM app_settings WHERE key IN ('llm_endpoint_url', 'llm_model', 'llm_reasoning_effort')",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (k, v) = row?;
+            let val = (!v.trim().is_empty()).then_some(v);
+            match k.as_str() {
+                "llm_endpoint_url" => prefs.endpoint_url = val,
+                "llm_model" => prefs.model = val,
+                "llm_reasoning_effort" => prefs.reasoning_effort = val,
+                _ => {}
+            }
+        }
+        Ok(prefs)
+    }
+
+    /// Persist non-secret AI model preferences shared between TUI and Web UI.
+    pub fn set_llm_preferences(&self, prefs: &LlmPreferences) -> CoreResult<()> {
+        let conn = self.lock_conn()?;
+        let now = Utc::now().to_rfc3339();
+        for (key, val) in [
+            (
+                "llm_endpoint_url",
+                prefs.endpoint_url.as_deref().unwrap_or(""),
+            ),
+            ("llm_model", prefs.model.as_deref().unwrap_or("")),
+            (
+                "llm_reasoning_effort",
+                prefs.reasoning_effort.as_deref().unwrap_or(""),
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                params![key, val, now],
+            )?;
+        }
+        Ok(())
+    }
 }
 
 fn row_to_tracked_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<TrackedJob> {
@@ -838,6 +899,20 @@ fn run_migrations(conn: &Connection) -> CoreResult<()> {
                  ON health_snapshots (server_url, captured_at DESC);
              INSERT INTO schema_migrations (version, applied_at)
              VALUES (2, datetime('now'));
+             COMMIT;",
+        )?;
+    }
+
+    if current < 3 {
+        conn.execute_batch(
+            "BEGIN;
+             CREATE TABLE IF NOT EXISTS app_settings (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );
+             INSERT INTO schema_migrations (version, applied_at)
+             VALUES (3, datetime('now'));
              COMMIT;",
         )?;
     }

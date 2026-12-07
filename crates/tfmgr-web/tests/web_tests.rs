@@ -267,6 +267,43 @@ async fn web_routes_index_jobs_health_and_sse() {
     assert_eq!(llm_view["reasoning_effort"], "medium");
     assert_eq!(llm_view["has_api_key"], true);
 
+    // Test Connection button endpoint succeeds against mocked OpenAI-compatible server
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices": [{ "message": { "content": "OK" } }]
+        })))
+        .mount(&server)
+        .await;
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings/llm/test")
+                .header("host", "127.0.0.1:8080")
+                .header("x-session-token", "tok-secret-123")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "endpoint_url": format!("{}/v1/chat/completions", server.uri()),
+                        "model": "o3-mini"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+        .await
+        .unwrap();
+    let test_res: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(test_res["ok"], true);
+    assert_eq!(test_res["reply_preview"], "OK");
+
     // SSE stream returns text/event-stream
     let resp = app
         .clone()

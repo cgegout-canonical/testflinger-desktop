@@ -3,8 +3,23 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use testflinger_api::{ClientPermissions, JobEvent, JobResultsResponse, ServerRole};
 use tfmgr_core::{
-    ArchiveEntryInfo, ArtifactRecord, JobHealthClass, PollEvent, SystemHealthReport, TrackedJob,
+    ArchiveEntryInfo, ArtifactRecord, JobHealthClass, LlmPreferences, PollEvent,
+    SystemHealthReport, TrackedJob,
 };
+
+/// Preset models selectable in the TUI (synchronized with Web UI Settings).
+pub const MODEL_PRESETS: &[&str] = &[
+    "",
+    "gpt-4o-mini",
+    "gpt-4.1",
+    "o3-mini",
+    "o4-mini",
+    "llama3.2",
+    "qwen2.5-coder",
+];
+
+/// Preset reasoning efforts selectable in the TUI (synchronized with Web UI Settings).
+pub const EFFORT_PRESETS: &[&str] = &["", "low", "medium", "high"];
 
 /// Five top-level tabs of the TUI matching Part 1 §3.2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +169,8 @@ pub enum TuiCommand {
     DownloadArtifacts(String),
     /// Handle a plain-text prompt from the left-side Assistant pane.
     AssistantPrompt(String),
+    /// Persist updated AI model/effort preferences to SQLite (synced with Web UI Settings).
+    SaveLlmPreferences(LlmPreferences),
 }
 
 /// Complete, pure UI state for `tfmgr-tui`.
@@ -203,6 +220,8 @@ pub struct AppState {
     pub assistant_input: String,
     /// Plain-text conversation history in the Assistant pane.
     pub assistant_messages: Vec<(String, String)>,
+    /// Synchronized AI model preferences (model, reasoning effort, endpoint URL).
+    pub llm_prefs: LlmPreferences,
     /// Status footer message.
     pub status_message: String,
     /// Vertical scroll offset for log/results views.
@@ -247,6 +266,7 @@ impl AppState {
                 "Hi! Type a plain-English request (e.g. 'check health', 'new job') and press Enter."
                     .to_owned(),
             )],
+            llm_prefs: LlmPreferences::default(),
             status_message:
                 "Welcome! Press a for Assistant pane, ? for Quick Guide, n for New Job.".to_owned(),
             scroll_offset: 0,
@@ -532,6 +552,42 @@ impl AppState {
                     if self.show_serial { "Shown" } else { "Hidden" }
                 );
                 TuiCommand::None
+            }
+            KeyCode::Char('m') if self.active_tab == Tab::AdminSecrets || self.assistant_open => {
+                let current = self.llm_prefs.model.as_deref().unwrap_or("");
+                let idx = MODEL_PRESETS
+                    .iter()
+                    .position(|&m| m == current)
+                    .map_or(0, |i| (i + 1) % MODEL_PRESETS.len());
+                let next = MODEL_PRESETS[idx];
+                self.llm_prefs.model = (!next.is_empty()).then(|| next.to_owned());
+                self.status_message = format!(
+                    "AI Model set to: {} (synced with Web Settings)",
+                    if next.is_empty() {
+                        "Built-in / Default"
+                    } else {
+                        next
+                    }
+                );
+                TuiCommand::SaveLlmPreferences(self.llm_prefs.clone())
+            }
+            KeyCode::Char('e') if self.active_tab == Tab::AdminSecrets || self.assistant_open => {
+                let current = self.llm_prefs.reasoning_effort.as_deref().unwrap_or("");
+                let idx = EFFORT_PRESETS
+                    .iter()
+                    .position(|&e| e == current)
+                    .map_or(0, |i| (i + 1) % EFFORT_PRESETS.len());
+                let next = EFFORT_PRESETS[idx];
+                self.llm_prefs.reasoning_effort = (!next.is_empty()).then(|| next.to_owned());
+                self.status_message = format!(
+                    "Reasoning Effort set to: {} (synced with Web Settings)",
+                    if next.is_empty() {
+                        "Default / Off"
+                    } else {
+                        next
+                    }
+                );
+                TuiCommand::SaveLlmPreferences(self.llm_prefs.clone())
             }
             KeyCode::Char('d') if self.active_tab == Tab::ResultsArtifacts => {
                 if let Some(job) = self.current_job() {

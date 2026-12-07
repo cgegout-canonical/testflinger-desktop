@@ -386,6 +386,23 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         </div>
         <button class="assistant-chip" onclick="showTab('settings')">Model Settings &rarr;</button>
       </div>
+      <div class="assistant-settings" style="display:flex; gap:6px; align-items:center;">
+        <select id="a-llm-model" title="Model (synced with Settings)" onchange="syncAssistantModelBar()" style="flex:1; background:#161b22; color:#e6edf3; border:1px solid #30363d; padding:5px 7px; font-size:0.78rem;">
+          <option value="">Built-in / Default</option>
+          <option value="gpt-4o-mini">gpt-4o-mini</option>
+          <option value="gpt-4.1">gpt-4.1</option>
+          <option value="o3-mini">o3-mini</option>
+          <option value="o4-mini">o4-mini</option>
+          <option value="llama3.2">llama3.2 (Ollama)</option>
+          <option value="qwen2.5-coder">qwen2.5-coder (Ollama)</option>
+        </select>
+        <select id="a-llm-effort" title="Reasoning Effort (synced with Settings)" onchange="syncAssistantModelBar()" style="width:110px; background:#161b22; color:#e6edf3; border:1px solid #30363d; padding:5px 7px; font-size:0.78rem;">
+          <option value="">Effort: Auto</option>
+          <option value="low">Effort: Low</option>
+          <option value="medium">Effort: Med</option>
+          <option value="high">Effort: High</option>
+        </select>
+      </div>
       <div class="assistant-chips">
         <button class="assistant-chip" onclick="quickAsk('Check system health')">System health</button>
         <button class="assistant-chip" onclick="quickAsk('Find ready intel queues')">Ready Intel queues</button>
@@ -780,8 +797,9 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
             <div id="llm-key-badge" class="muted" style="margin-top:4px;"></div>
           </div>
         </div>
-        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
           <button class="btn" onclick="saveLlmSettings(false)">Save Model Settings</button>
+          <button class="btn-sec" id="test-llm-btn" onclick="testLlmSettings()">Test Connection</button>
           <button class="btn-sec" onclick="saveLlmSettings(true)">Clear Saved API Key</button>
         </div>
       </div>
@@ -1422,9 +1440,29 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       document.getElementById('s-llm-url').value = d.endpoint_url || '';
       document.getElementById('s-llm-model').value = d.model || '';
       document.getElementById('s-llm-effort').value = d.reasoning_effort || '';
+      const aModel = document.getElementById('a-llm-model');
+      const aEffort = document.getElementById('a-llm-effort');
+      if (aModel) {
+        if (d.model && ![...aModel.options].some(o => o.value === d.model)) {
+          const opt = document.createElement('option');
+          opt.value = d.model;
+          opt.textContent = d.model;
+          aModel.appendChild(opt);
+        }
+        aModel.value = d.model || '';
+      }
+      if (aEffort) aEffort.value = d.reasoning_effort || '';
       document.getElementById('llm-key-badge').innerHTML = d.has_api_key
         ? '<span class="pill pill-ok">API key loaded in memory for this session</span>'
         : 'No API key loaded.';
+    }
+
+    async function syncAssistantModelBar() {
+      const aModel = document.getElementById('a-llm-model');
+      const aEffort = document.getElementById('a-llm-effort');
+      document.getElementById('s-llm-model').value = aModel ? aModel.value : '';
+      document.getElementById('s-llm-effort').value = aEffort ? aEffort.value : '';
+      await saveLlmSettings(false);
     }
 
     async function saveLlmSettings(clearKey) {
@@ -1448,6 +1486,38 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
       fb.innerHTML = '<div class="alert alert-ok">AI model settings saved for this session.</div>';
       loadLlmSettings();
+    }
+
+    async function testLlmSettings() {
+      const fb = document.getElementById('llm-feedback');
+      const btn = document.getElementById('test-llm-btn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
+      fb.innerHTML = '<div class="alert alert-info">Testing connection to your AI model endpoint...</div>';
+
+      const payload = {
+        endpoint_url: document.getElementById('s-llm-url').value.trim() || null,
+        model: document.getElementById('s-llm-model').value.trim() || null,
+        reasoning_effort: document.getElementById('s-llm-effort').value || null,
+        api_key: document.getElementById('s-llm-key').value.trim() || null,
+      };
+
+      try {
+        const r = await fetch('/api/settings/llm/test', {
+          method: 'POST',
+          headers: jsonHdr(),
+          body: JSON.stringify(payload),
+        });
+        const data = await r.json();
+        if (data.ok) {
+          fb.innerHTML = `<div class="alert alert-ok"><strong>Connection successful!</strong> Model <strong>${esc(data.model)}</strong> replied in ${data.latency_ms} ms: "${esc(data.reply_preview)}"</div>`;
+        } else {
+          fb.innerHTML = `<div class="alert alert-err"><strong>Connection test failed:</strong> ${esc(data.error || 'Unknown error')}</div>`;
+        }
+      } catch (err) {
+        fb.innerHTML = '<div class="alert alert-err">Could not reach the local server to run the test.</div>';
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Test Connection'; }
+      }
     }
 
     async function sendAssistantMsg() {
