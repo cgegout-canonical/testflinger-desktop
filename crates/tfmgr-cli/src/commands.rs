@@ -62,8 +62,15 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
             port,
             allow_remote,
         } => {
-            let _ = (host, port, allow_remote);
-            bail!("local web dashboard is implemented in Milestone 9 (`tfmgr-web`)");
+            let web_cfg = tfmgr_web::WebConfig {
+                host,
+                port,
+                allow_remote,
+                artifacts_root,
+                session_token: None,
+            };
+            tfmgr_web::run_web_server(client, storage, web_cfg).await?;
+            Ok(EXIT_OK)
         }
     }
 }

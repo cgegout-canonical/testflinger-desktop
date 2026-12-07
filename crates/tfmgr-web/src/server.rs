@@ -1,0 +1,464 @@
+//! `axum` router, middleware, REST + SSE handlers, and server runner for `tfmgr-web`.
+
+use crate::assets::INDEX_HTML;
+use crate::security::{
+    check_host_and_origin, check_session_token, generate_session_token, validate_bind_host,
+};
+use async_stream::stream;
+use axum::extract::{Multipart, Path, Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Json, Router};
+use chrono::Utc;
+use futures_util::Stream;
+use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use testflinger_api::{SecretString, SecretWriteRequest, TestflingerClient};
+use tfmgr_core::{
+    HealthThresholds, JobFilter, PollPolicy, PollingCoordinator, Storage, TrackedJob,
+    download_job_artifacts, list_archive_contents, parse_and_validate_job,
+};
+
+/// Configuration for running the local web dashboard.
+#[derive(Debug, Clone)]
+pub struct WebConfig {
+    /// Bind host (default `127.0.0.1`).
+    pub host: String,
+    /// Bind port (default `8080`).
+    pub port: u16,
+    /// Must be `true` to bind to a non-loopback address.
+    pub allow_remote: bool,
+    /// Local artifacts root directory.
+    pub artifacts_root: PathBuf,
+    /// Optional explicit session token (generated randomly if `None`).
+    pub session_token: Option<String>,
+}
+
+/// Shared application state for `axum` handlers.
+#[derive(Clone)]
+pub struct WebState {
+    /// Testflinger API client.
+    pub client: TestflingerClient,
+    /// SQLite storage.
+    pub storage: Storage,
+    /// Polling coordinator for SSE broadcasts and health snapshots.
+    pub coordinator: PollingCoordinator,
+    /// Artifacts root directory.
+    pub artifacts_root: PathBuf,
+    /// Expected `Host` authority (`<host>:<port>`).
+    pub expected_authority: String,
+    /// Random launch session token required on `/api/*`.
+    pub session_token: String,
+}
+
+/// Build the `axum::Router` with security middleware and all REST/SSE endpoints.
+pub fn build_router(state: Arc<WebState>) -> Router {
+    let api_routes = Router::new()
+        .route("/auth/status", get(api_auth_status))
+        .route("/auth/oidc/init", post(api_oidc_init))
+        .route("/health/system", get(api_health_system))
+        .route("/queues", get(api_queues))
+        .route("/agents", get(api_agents))
+        .route("/agents/{name}/state", post(api_set_agent_state))
+        .route("/jobs", get(api_list_jobs).post(api_submit_job))
+        .route("/jobs/{id}/attachments", post(api_upload_attachment))
+        .route("/jobs/{id}/cancel", post(api_cancel_job))
+        .route("/jobs/{id}/results", get(api_job_results))
+        .route("/jobs/{id}/artifacts", get(api_job_artifacts))
+        .route("/admin/permissions", get(api_admin_permissions))
+        .route("/secrets/{*path}", put(api_put_secret))
+        .route("/secrets/{*path}", delete(api_delete_secret))
+        .route("/events", get(api_sse_events))
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            require_session_middleware,
+        ));
+
+    Router::new()
+        .route("/", get(index_handler))
+        .nest("/api", api_routes)
+        .layer(middleware::from_fn_with_state(
+            Arc::clone(&state),
+            host_origin_middleware,
+        ))
+        .with_state(state)
+}
+
+/// Start the local web dashboard server, printing the tokenized launch URL.
+pub async fn run_web_server(
+    client: TestflingerClient,
+    storage: Storage,
+    config: WebConfig,
+) -> Result<(), tfmgr_core::CoreError> {
+    validate_bind_host(&config.host, config.allow_remote)
+        .map_err(tfmgr_core::CoreError::Validation)?;
+
+    if config.allow_remote {
+        eprintln!(
+            "WARNING: --allow-remote enabled; binding dashboard on {}:{}. Ensure network access is trusted.",
+            config.host, config.port
+        );
+    }
+
+    let token = config.session_token.unwrap_or_else(generate_session_token);
+    let authority = format!("{}:{}", config.host, config.port);
+    let coordinator = PollingCoordinator::new(
+        client.clone(),
+        storage.clone(),
+        PollPolicy::default(),
+        HealthThresholds::default(),
+    );
+
+    let state = Arc::new(WebState {
+        client,
+        storage,
+        coordinator,
+        artifacts_root: config.artifacts_root,
+        expected_authority: authority.clone(),
+        session_token: token.clone(),
+    });
+
+    let app = build_router(state);
+    let listener = tokio::net::TcpListener::bind(&authority).await?;
+    eprintln!("tfmgr web dashboard listening at http://{authority}/?token={token}");
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+
+    Ok(())
+}
+
+async fn host_origin_middleware(
+    State(state): State<Arc<WebState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if let Err(status) = check_host_and_origin(req.headers(), &state.expected_authority) {
+        return (status, "forbidden host or origin").into_response();
+    }
+    next.run(req).await
+}
+
+async fn require_session_middleware(
+    State(state): State<Arc<WebState>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if let Err(status) = check_session_token(req.headers(), req.uri(), &state.session_token) {
+        return (status, "missing or invalid session token").into_response();
+    }
+    next.run(req).await
+}
+
+async fn index_handler() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
+#[derive(Serialize)]
+struct SafeAuthResponse {
+    server_url: String,
+    authenticated: bool,
+    client_id: Option<String>,
+    role: Option<String>,
+    has_stored_refresh_token: bool,
+}
+
+async fn api_auth_status(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.auth().status().await {
+        Ok(st) => Json(SafeAuthResponse {
+            server_url: state.client.server_url().to_string(),
+            authenticated: st.authenticated,
+            client_id: st.client_id,
+            role: st.claims.map(|c| c.role.to_string()),
+            has_stored_refresh_token: st.has_stored_refresh_token,
+        })
+        .into_response(),
+        Err(err) => api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+async fn api_oidc_init(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.auth().start_oidc_login().await {
+        Ok(init) => Json(init).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_health_system(State(state): State<Arc<WebState>>) -> Response {
+    match state.coordinator.poll_system_health_once().await {
+        Ok(report) => Json(report).into_response(),
+        Err(err) => api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+async fn api_queues(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.get_queues().await {
+        Ok(queues) => Json(queues).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_agents(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.get_all_agents().await {
+        Ok(agents) => Json(agents).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetAgentStateBody {
+    state: String,
+    comment: String,
+}
+
+async fn api_set_agent_state(
+    State(state): State<Arc<WebState>>,
+    Path(name): Path<String>,
+    Json(body): Json<SetAgentStateBody>,
+) -> Response {
+    match state
+        .client
+        .set_agent_state(&name, &body.state, &body.comment)
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({"agent": name, "state": body.state})).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_list_jobs(State(state): State<Arc<WebState>>) -> Response {
+    let filter = JobFilter {
+        server_url: Some(state.client.server_url().to_string()),
+        ..Default::default()
+    };
+    match state.storage.list_jobs(&filter) {
+        Ok(jobs) => Json(jobs).into_response(),
+        Err(err) => api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct SubmitJobBody {
+    yaml: String,
+    label: Option<String>,
+}
+
+async fn api_submit_job(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<SubmitJobBody>,
+) -> Response {
+    let report = match parse_and_validate_job(&body.yaml, &[]) {
+        Ok(r) => r,
+        Err(err) => return api_error_response(StatusCode::UNPROCESSABLE_ENTITY, err.to_string()),
+    };
+
+    let job_id = match state.client.submit_job(&report.job_json).await {
+        Ok(id) => id,
+        Err(err) => return api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    };
+
+    let now = Utc::now().to_rfc3339();
+    let _ = state.storage.upsert_job(&TrackedJob {
+        job_id: job_id.clone(),
+        server_url: state.client.server_url().to_string(),
+        job_queue: report.job_queue.clone(),
+        label: body.label,
+        tags: report.tags,
+        created_at: now.clone(),
+        last_state: Some("waiting".to_owned()),
+        last_state_changed_at: Some(now.clone()),
+        agent_name: None,
+        artifact_dir: None,
+        definition_json: serde_json::to_string(&report.job_json).ok(),
+        updated_at: now,
+    });
+
+    Json(serde_json::json!({
+        "job_id": job_id,
+        "job_queue": report.job_queue,
+        "warnings": report.warnings,
+    }))
+    .into_response()
+}
+
+async fn api_upload_attachment(
+    State(state): State<Arc<WebState>>,
+    Path(job_id): Path<String>,
+    mut multipart: Multipart,
+) -> Response {
+    let Ok(Some(field)) = multipart.next_field().await else {
+        return api_error_response(StatusCode::BAD_REQUEST, "missing multipart file field");
+    };
+    let Ok(bytes) = field.bytes().await else {
+        return api_error_response(StatusCode::BAD_REQUEST, "failed reading attachment bytes");
+    };
+
+    let tmp_path = std::env::temp_dir().join(format!(
+        "tfmgr-att-{}-{}.tar.gz",
+        job_id,
+        rand::random::<u64>()
+    ));
+    if let Err(err) = tokio::fs::write(&tmp_path, &bytes).await {
+        return api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string());
+    }
+
+    let upload_res = state
+        .client
+        .upload_attachments(&job_id, &tmp_path, Duration::from_secs(300))
+        .await;
+    let _ = tokio::fs::remove_file(&tmp_path).await;
+
+    match upload_res {
+        Ok(()) => Json(serde_json::json!({"uploaded": true, "job_id": job_id})).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_cancel_job(
+    State(state): State<Arc<WebState>>,
+    Path(job_id): Path<String>,
+) -> Response {
+    match state.client.cancel_job(&job_id).await {
+        Ok(()) => {
+            let _ = state
+                .storage
+                .update_job_state(&job_id, "cancelled", None, None);
+            Json(serde_json::json!({"cancelled": true, "job_id": job_id})).into_response()
+        }
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_job_results(
+    State(state): State<Arc<WebState>>,
+    Path(job_id): Path<String>,
+) -> Response {
+    match state.client.get_job_results(&job_id).await {
+        Ok(Some(res)) => {
+            let _ = state.storage.cache_results(&job_id, &res);
+            Json(res).into_response()
+        }
+        Ok(None) => match state.storage.get_cached_results(&job_id) {
+            Ok(Some(cached)) => Json(cached).into_response(),
+            _ => api_error_response(StatusCode::NOT_FOUND, "no results available"),
+        },
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_job_artifacts(
+    State(state): State<Arc<WebState>>,
+    Path(job_id): Path<String>,
+) -> Response {
+    let rec_res = download_job_artifacts(
+        &state.client,
+        &state.storage,
+        &job_id,
+        &state.artifacts_root,
+    )
+    .await;
+    match rec_res {
+        Ok(Some(rec)) => {
+            let entries =
+                list_archive_contents(std::path::Path::new(&rec.archive_path)).unwrap_or_default();
+            Json(serde_json::json!({"record": rec, "entries": entries})).into_response()
+        }
+        Ok(None) => Json(serde_json::json!({"record": null, "entries": []})).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_admin_permissions(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.get_all_client_permissions().await {
+        Ok(perms) => Json(perms).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+struct PutSecretBody {
+    value: String,
+    expire_after: Option<u64>,
+    #[serde(default)]
+    ephemeral: bool,
+}
+
+async fn api_put_secret(
+    State(state): State<Arc<WebState>>,
+    Path(secret_path): Path<String>,
+    Json(body): Json<PutSecretBody>,
+) -> Response {
+    let Ok(status) = state.client.auth().status().await else {
+        return api_error_response(StatusCode::UNAUTHORIZED, "not authenticated");
+    };
+    let Some(cid) = status.client_id else {
+        return api_error_response(StatusCode::UNAUTHORIZED, "missing client_id");
+    };
+
+    match state
+        .client
+        .put_secret(
+            &cid,
+            &secret_path,
+            &SecretWriteRequest {
+                value: SecretString::new(body.value),
+                expire_after: body.expire_after,
+                ephemeral: body.ephemeral,
+            },
+        )
+        .await
+    {
+        Ok(resp) => Json(serde_json::json!({
+            "stored": true,
+            "path": secret_path,
+            "expires_at": resp.expires_at,
+        }))
+        .into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_delete_secret(
+    State(state): State<Arc<WebState>>,
+    Path(secret_path): Path<String>,
+) -> Response {
+    let Ok(status) = state.client.auth().status().await else {
+        return api_error_response(StatusCode::UNAUTHORIZED, "not authenticated");
+    };
+    let Some(cid) = status.client_id else {
+        return api_error_response(StatusCode::UNAUTHORIZED, "missing client_id");
+    };
+    match state.client.delete_secret(&cid, &secret_path).await {
+        Ok(()) => Json(serde_json::json!({"deleted": true, "path": secret_path})).into_response(),
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
+}
+
+async fn api_sse_events(
+    State(state): State<Arc<WebState>>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let mut rx = state.coordinator.subscribe();
+    let event_stream = stream! {
+        // Send initial connected event immediately.
+        yield Ok(Event::default().data("{\"type\":\"connected\"}"));
+        while let Ok(ev) = rx.recv().await {
+            if let Ok(json) = serde_json::to_string(&ev) {
+                yield Ok(Event::default().data(json));
+            }
+        }
+    };
+    Sse::new(event_stream).keep_alive(KeepAlive::default())
+}
+
+fn api_error_response(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(serde_json::json!({"error": message.into()}))).into_response()
+}
