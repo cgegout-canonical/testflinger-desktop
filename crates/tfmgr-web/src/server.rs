@@ -268,15 +268,108 @@ async fn api_set_agent_state(
     }
 }
 
+fn is_terminal_job_state(state: Option<&str>) -> bool {
+    matches!(
+        state.map(str::to_ascii_lowercase).as_deref(),
+        Some("complete" | "completed" | "cancelled" | "canceled" | "failed")
+    )
+}
+
+fn extract_agent_name(res: &testflinger_api::JobResultsResponse) -> Option<String> {
+    if let Some(name) = res
+        .device_info
+        .as_ref()
+        .and_then(|d| d.agent_name.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(name.to_owned());
+    }
+
+    let outputs = [
+        res.setup_output.as_deref(),
+        res.provision_output.as_deref(),
+        res.test_output.as_deref(),
+        res.reserve_output.as_deref(),
+        res.cleanup_output.as_deref(),
+    ];
+    for output in outputs.into_iter().flatten() {
+        for line in output.lines().take(25) {
+            if let Some((_, rest)) = line.split_once("phase on ") {
+                let candidate = rest.trim().trim_end_matches('*').trim();
+                if let Some(token) = candidate.split_whitespace().next()
+                    && !token.is_empty()
+                {
+                    return Some(token.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn sync_tracked_job_from_results(
+    storage: &Storage,
+    job_id: &str,
+    res: &testflinger_api::JobResultsResponse,
+) -> (Option<String>, Option<String>, Option<String>) {
+    let state_str = res.job_state.as_ref().map(ToString::to_string);
+    let changed_at = res.job_state_changed_at.clone();
+    let agent_name = extract_agent_name(res);
+    if let Some(st) = state_str.as_deref() {
+        let _ = storage.update_job_state(job_id, st, changed_at.as_deref(), agent_name.as_deref());
+    }
+    let _ = storage.cache_results(job_id, res);
+    (state_str, changed_at, agent_name)
+}
+
 async fn api_list_jobs(State(state): State<Arc<WebState>>) -> Response {
     let filter = JobFilter {
         server_url: Some(state.client.server_url().to_string()),
         ..Default::default()
     };
-    match state.storage.list_jobs(&filter) {
-        Ok(jobs) => Json(jobs).into_response(),
-        Err(err) => api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    let mut jobs = match state.storage.list_jobs(&filter) {
+        Ok(jobs) => jobs,
+        Err(err) => return api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
+    };
+
+    // Refresh up to 20 active (non-terminal) jobs concurrently so My Tracked Jobs
+    // stays consistent with Results & Files (both current stage and assigned machine).
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, job) in jobs.iter().enumerate() {
+        if is_terminal_job_state(job.last_state.as_deref()) {
+            continue;
+        }
+        if join_set.len() >= 20 {
+            break;
+        }
+        let client = state.client.clone();
+        let job_id = job.job_id.clone();
+        join_set.spawn(async move {
+            let res = client.get_job_results(&job_id).await.ok().flatten();
+            (idx, job_id, res)
+        });
     }
+
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((idx, job_id, Some(res))) = joined {
+            let (new_state, changed_at, agent_name) =
+                sync_tracked_job_from_results(&state.storage, &job_id, &res);
+            if let Some(job) = jobs.get_mut(idx) {
+                if let Some(st) = new_state {
+                    job.last_state = Some(st);
+                }
+                if let Some(ts) = changed_at {
+                    job.last_state_changed_at = Some(ts);
+                }
+                if let Some(agent) = agent_name {
+                    job.agent_name = Some(agent);
+                }
+            }
+        }
+    }
+
+    Json(jobs).into_response()
 }
 
 #[derive(Deserialize)]
@@ -517,7 +610,7 @@ async fn api_job_results(
 ) -> Response {
     match state.client.get_job_results(&job_id).await {
         Ok(Some(res)) => {
-            let _ = state.storage.cache_results(&job_id, &res);
+            let _ = sync_tracked_job_from_results(&state.storage, &job_id, &res);
             Json(res).into_response()
         }
         Ok(None) => match state.storage.get_cached_results(&job_id) {

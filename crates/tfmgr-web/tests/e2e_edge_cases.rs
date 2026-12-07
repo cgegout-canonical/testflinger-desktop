@@ -1289,3 +1289,55 @@ async fn web_e2e_60_sse_stream_emits_connected_event() {
             .starts_with("text/event-stream")
     );
 }
+
+#[tokio::test]
+async fn web_e2e_61_list_jobs_refreshes_live_state_and_assigned_machine_from_results() {
+    let h = LiveWebHarness::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/job"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"job_id": "job-live-sync-1"})),
+        )
+        .mount(&h.mock_tf)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v1/result/job-live-sync-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "job_state": "provision",
+            "job_state_changed_at": "2026-12-07T17:46:23.844000",
+            "device_info": null,
+            "setup_status": 0,
+            "setup_output": "***********************************************\n* Starting testflinger setup phase on michael *\n***********************************************\n"
+        })))
+        .mount(&h.mock_tf)
+        .await;
+
+    let sub = h
+        .post("/api/jobs")
+        .json(&serde_json::json!({
+            "job_queue": "proliant-dl360-gen9",
+            "distro": "jammy",
+            "label": "Sync Check"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sub.status(), 200);
+
+    let jobs: serde_json::Value = h
+        .get("/api/jobs")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let arr = jobs.as_array().unwrap();
+    let job = arr
+        .iter()
+        .find(|j| j["job_id"] == "job-live-sync-1")
+        .unwrap();
+    assert_eq!(job["last_state"], "provision");
+    assert_eq!(job["agent_name"], "michael");
+}

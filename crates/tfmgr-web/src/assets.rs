@@ -1075,6 +1075,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       if (sec) sec.classList.add('active');
       const targetBtn = btn || document.querySelector(`nav button[data-tab="${id}"]`);
       if (targetBtn) targetBtn.classList.add('active');
+      if (id === 'jobs') loadJobs();
     }
 
     function pickQueueForNewJob(queueName) {
