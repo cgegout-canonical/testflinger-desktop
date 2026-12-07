@@ -579,7 +579,7 @@ fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3),
+            Constraint::Length(4),
             Constraint::Min(4),
             Constraint::Length(3),
         ])
@@ -597,13 +597,16 @@ fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("Auto");
-    let header = Paragraph::new(format!("Model: {model_lbl} (m) | Effort: {effort_lbl} (e)"))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(" AI Model (synced) ")
-                .border_style(Style::default().fg(Color::Cyan)),
-        );
+    let header = Paragraph::new(vec![
+        Line::from(format!("Model:  {model_lbl} (m)")),
+        Line::from(format!("Effort: {effort_lbl} (e)")),
+    ])
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(" AI Model (synced) ")
+            .border_style(Style::default().fg(Color::Cyan)),
+    );
     frame.render_widget(header, chunks[0]);
 
     let mut lines: Vec<Line<'_>> = Vec::new();
