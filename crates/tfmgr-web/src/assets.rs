@@ -420,7 +420,8 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
 
     <div class="workspace-area">
   <nav>
-    <button class="active" data-tab="overview" onclick="showTab('overview', this)">Overview &amp; Health</button>
+    <button class="active" data-tab="tutorial" onclick="showTab('tutorial', this)">Start Here</button>
+    <button data-tab="overview" onclick="showTab('overview', this)">Overview &amp; Health</button>
     <button data-tab="devices" onclick="showTab('devices', this)">Devices</button>
     <button data-tab="create" onclick="showTab('create', this)">+ New Test Job</button>
     <button data-tab="jobs" onclick="showTab('jobs', this)">My Jobs</button>
@@ -431,20 +432,98 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
   </nav>
 
   <main>
-    <div id="welcome-banner" class="guide-banner">
-      <div>
-        <strong>New to Testflinger?</strong> Run tests on real lab hardware in three simple steps — no configuration files required.
-        <div class="guide-steps">
-          <span class="guide-step"><strong>1.</strong> Pick an available device below</span>
-          <span class="guide-step"><strong>2.</strong> Choose an Ubuntu version &amp; what to run</span>
-          <span class="guide-step"><strong>3.</strong> Watch live progress &amp; download results</span>
+    <!-- TAB 0: START HERE / TUTORIAL -->
+    <section id="tutorial" class="active">
+      <div class="card" style="background: linear-gradient(135deg, #fff5f0 0%, #ffffff 100%); border-color: #f5cbb9;">
+        <h2>Welcome to Testflinger Desktop — Quick Tutorial</h2>
+        <p class="muted" style="font-size:0.95rem; color: var(--fg);">
+          Testflinger Desktop lets you test software or reserve real lab hardware in minutes — using plain-English menus and buttons instead of configuration files.
+        </p>
+        <div class="timeline" style="margin-top:14px;">
+          <button class="btn-sec" onclick="showTab('overview')">1. Check Lab Health &rarr;</button>
+          <button class="btn-sec" onclick="showTab('devices')">2. Find an Available Device &rarr;</button>
+          <button class="btn" style="padding:7px 14px; font-size:0.86rem;" onclick="showTab('create')">3. Start a Test Job &rarr;</button>
+          <button class="btn-sec" onclick="showTab('results')">4. Inspect Results &amp; Files &rarr;</button>
         </div>
       </div>
-      <button class="btn-sec" onclick="document.getElementById('welcome-banner').classList.add('hidden')">Got it</button>
-    </div>
+
+      <div class="card">
+        <h3>Tour of Every Panel</h3>
+        <p class="muted">Click any button below to jump directly to that screen.</p>
+        <div class="row-2" style="margin-top:14px;">
+          <div class="kpi">
+            <div class="kpi-label">Panel 1</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Overview &amp; Health</div>
+            <p class="muted" style="margin:0 0 10px;">See at a glance if the Testflinger server is online, whether you are signed in, how many lab machines are ready right now, and any fleet warnings.</p>
+            <button class="btn-sec" onclick="showTab('overview')">Open Overview &amp; Health &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 2</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Devices</div>
+            <p class="muted" style="margin:0 0 10px;">Search all lab hardware by brand, GPU, CPU, touchscreen, or Ubuntu version. Check live availability and click <strong>Use This Device</strong> on any ready machine.</p>
+            <button class="btn-sec" onclick="showTab('devices')">Open Devices &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 3</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">+ New Test Job</div>
+            <p class="muted" style="margin:0 0 10px;">Fill in a guided form with clear explanations: pick a device queue, choose an Ubuntu version, select a starter command preset, optionally reserve for SSH, or attach a file bundle.</p>
+            <button class="btn-sec" onclick="showTab('create')">Open + New Test Job &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 4</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">My Jobs</div>
+            <p class="muted" style="margin:0 0 10px;">Track every job you started locally with plain-English stage badges (<em>Waiting in Queue</em>, <em>Installing OS</em>, <em>Running Tests</em>, <em>Completed</em>) and one-click Results or Cancel.</p>
+            <button class="btn-sec" onclick="showTab('jobs')">Open My Jobs &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 5</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Live Monitor</div>
+            <p class="muted" style="margin:0 0 10px;">Watch live updates streamed directly from the server as machines install the OS, run your commands, and finish cleanup.</p>
+            <button class="btn-sec" onclick="showTab('monitor')">Open Live Monitor &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 6</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Results &amp; Files</div>
+            <p class="muted" style="margin:0 0 10px;">Review step-by-step Pass/Fail cards, copy the SSH command if a device is reserved, and download or browse any artifact files produced by your job.</p>
+            <button class="btn-sec" onclick="showTab('results')">Open Results &amp; Files &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 7</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Settings</div>
+            <p class="muted" style="margin:0 0 10px;">Configure <strong>AI Model Settings</strong> (OpenAI-compatible endpoint, model, reasoning effort, session API key, and <em>Test Connection</em>) plus <strong>Secrets &amp; Permissions</strong>.</p>
+            <button class="btn-sec" onclick="showTab('settings')">Open Settings &rarr;</button>
+          </div>
+
+          <div class="kpi">
+            <div class="kpi-label">Panel 8</div>
+            <div style="font-weight:700; font-size:1.02rem; margin:4px 0;">Agents &amp; MCP</div>
+            <p class="muted" style="margin:0 0 10px;">Copy-paste setup instructions to connect local coding agents (<strong>Antigravity</strong>, <strong>Codex</strong>, <strong>Claude Code</strong>, <strong>OpenCode</strong>) via skills and the local <code>tfmgr mcp</code> server.</p>
+            <button class="btn-sec" onclick="showTab('agents-mcp')">Open Agents &amp; MCP &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Tip: Use the Left-Side Plain-Text / LLM Assistant Anytime</h3>
+        <p class="muted">
+          The dark panel on the left stays open across every screen (toggle it anytime with <strong>Hide / Open Assistant TUI</strong> in the top-left bar). Its Model and Reasoning Effort dropdowns stay automatically synchronized with <strong>Settings</strong> and the terminal UI (<code>tfmgr tui</code>).
+        </p>
+        <div class="chips" style="margin-top:10px;">
+          <button type="button" class="chip" onclick="quickAsk('Check system health')">Try: "Check system health"</button>
+          <button type="button" class="chip" onclick="quickAsk('Find ready intel queues')">Try: "Find ready intel queues"</button>
+          <button type="button" class="chip" onclick="quickAsk('Prepare a noble job on mir-intel-noble')">Try: "Prepare a noble job on mir-intel-noble"</button>
+        </div>
+      </div>
+    </section>
 
     <!-- TAB 1: OVERVIEW & HEALTH -->
-    <section id="overview" class="active">
+    <section id="overview">
       <div class="grid-4">
         <div class="kpi">
           <div class="kpi-label">Server Connection</div>
