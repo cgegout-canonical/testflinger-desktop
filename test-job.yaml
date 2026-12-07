@@ -1,0 +1,6 @@
+job_queue: mir-intel-noble
+provision_data:
+  distro: noble
+test_data:
+  test_cmds: |
+    ssh -t ubuntu@$DEVICE_IP lsb_release -a
