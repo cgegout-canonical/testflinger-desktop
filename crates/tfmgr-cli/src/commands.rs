@@ -54,7 +54,8 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
         Command::Admin { action } => handle_admin(action, &client, cli.json, out).await,
         Command::Health { action } => handle_health(action, &client, &storage, cli.json, out).await,
         Command::Tui => {
-            bail!("interactive TUI is implemented in Milestone 8 (`tfmgr-tui`)");
+            tfmgr_tui::run_tui(client, storage, &artifacts_root).await?;
+            Ok(EXIT_OK)
         }
         Command::Web {
             host,
