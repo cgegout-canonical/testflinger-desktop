@@ -97,6 +97,10 @@ impl TestflingerClient {
         &self.config
     }
 
+    pub(crate) fn http_client(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     /// Check server reachability and return its version string (`GET /v1/`).
     pub async fn get_version(&self) -> ApiResult<String> {
         let resp = self.send_public(Method::GET, "/v1/").await?;
