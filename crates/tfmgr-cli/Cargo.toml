@@ -1,0 +1,33 @@
+[package]
+name = "tfmgr-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Local Testflinger manager CLI, TUI, and web dashboard"
+
+[[bin]]
+name = "tfmgr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+dirs.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+testflinger-api.workspace = true
+tfmgr-core.workspace = true
+tfmgr-tui.workspace = true
+tfmgr-web.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+wiremock.workspace = true
