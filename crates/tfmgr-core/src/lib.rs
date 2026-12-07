@@ -2,11 +2,21 @@
 
 pub mod config;
 pub mod error;
+pub mod export;
+pub mod health;
+pub mod poller;
 pub mod storage;
 pub mod validation;
 
 pub use config::{default_artifacts_dir, default_data_dir, default_db_path, resolve_server_url};
 pub use error::{CoreError, CoreResult};
+pub use export::{export_results_json, export_results_markdown, export_results_text};
+pub use health::{
+    FailureTriage, HealthThresholds, JobHealthClass, JobHealthInput, JobHealthReport,
+    OfflineAgentInfo, QueueHealthSummary, SystemHealthInput, SystemHealthReport,
+    build_failure_triage, evaluate_job_health, evaluate_system_health,
+};
+pub use poller::{LogChunk, PollEvent, PollPolicy, PollingCoordinator};
 pub use storage::{
     ArtifactRecord, HealthSnapshotRecord, JobFilter, JobTemplate, LATEST_SCHEMA_VERSION,
     PhaseTiming, ServerProfile, Storage, TrackedJob,
