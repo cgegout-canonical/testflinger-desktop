@@ -30,6 +30,9 @@ async fn make_test_app(server: &MockServer, tmp: &TempDir) -> axum::Router {
         artifacts_root: tmp.path().join("artifacts"),
         expected_authority: "127.0.0.1:8080".to_owned(),
         session_token: "tok-secret-123".to_owned(),
+        llm_settings: Arc::new(tokio::sync::RwLock::new(
+            tfmgr_web::assistant::LlmSettings::default(),
+        )),
     });
     build_router(state)
 }
@@ -203,6 +206,66 @@ async fn web_routes_index_jobs_health_and_sse() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
+
+    // Assistant chat endpoint handles plain-English job preparation
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/assistant/chat")
+                .header("host", "127.0.0.1:8080")
+                .header("x-session-token", "tok-secret-123")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"message": "prepare a noble job on mir-intel-noble"})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+        .await
+        .unwrap();
+    let chat: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(chat["action"]["type"], "prefill_job");
+    assert_eq!(chat["action"]["job_queue"], "mir-intel-noble");
+
+    // Settings -> AI Model Settings saves endpoint/model/effort/key and NEVER leaks API key
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings/llm")
+                .header("host", "127.0.0.1:8080")
+                .header("x-session-token", "tok-secret-123")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "endpoint_url": "https://api.openai.com/v1/chat/completions",
+                        "model": "o3-mini",
+                        "reasoning_effort": "medium",
+                        "api_key": "sk-never-leak-me"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 1024 * 64)
+        .await
+        .unwrap();
+    let body_str = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!body_str.contains("sk-never-leak-me"));
+    let llm_view: serde_json::Value = serde_json::from_str(&body_str).unwrap();
+    assert_eq!(llm_view["model"], "o3-mini");
+    assert_eq!(llm_view["reasoning_effort"], "medium");
+    assert_eq!(llm_view["has_api_key"], true);
 
     // SSE stream returns text/event-stream
     let resp = app

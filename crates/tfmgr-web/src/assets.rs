@@ -257,24 +257,158 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     .checkbox-row input { width: auto; }
     .hidden { display: none !important; }
     .empty-state { text-align: center; padding: 28px 16px; color: var(--muted); }
+    .app-shell {
+      display: flex;
+      min-height: calc(100vh - 54px);
+    }
+    .assistant-pane {
+      width: 360px;
+      min-width: 320px;
+      max-width: 420px;
+      background: #161b22;
+      color: #e6edf3;
+      border-right: 1px solid #30363d;
+      display: flex;
+      flex-direction: column;
+      height: calc(100vh - 54px);
+      position: sticky;
+      top: 0;
+      flex-shrink: 0;
+    }
+    .assistant-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .assistant-header h2 { margin: 0; font-size: 0.96rem; color: #fff; }
+    .assistant-settings {
+      padding: 10px 14px;
+      border-bottom: 1px solid #30363d;
+      background: #0d1117;
+      font-size: 0.82rem;
+    }
+    .assistant-settings input {
+      background: #161b22;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      padding: 6px 8px;
+      font-size: 0.82rem;
+      margin-bottom: 6px;
+    }
+    .assistant-chips {
+      padding: 8px 12px;
+      border-bottom: 1px solid #30363d;
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .assistant-chip {
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 999px;
+      padding: 4px 9px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .assistant-chip:hover { border-color: var(--accent); color: #fff; }
+    .assistant-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.83rem;
+    }
+    .msg {
+      padding: 9px 11px;
+      border-radius: 8px;
+      white-space: pre-wrap;
+      line-height: 1.45;
+    }
+    .msg-user { background: #2d1e1a; border: 1px solid #5c3123; color: #ffdcd0; align-self: flex-end; max-width: 92%; }
+    .msg-bot { background: #0d1117; border: 1px solid #30363d; color: #e6edf3; align-self: flex-start; max-width: 96%; }
+    .assistant-input {
+      padding: 10px 12px;
+      border-top: 1px solid #30363d;
+      display: flex;
+      gap: 8px;
+      background: #0d1117;
+    }
+    .assistant-input input {
+      flex: 1;
+      background: #161b22;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 0.86rem;
+    }
+    .workspace-area { flex: 1; min-width: 0; }
+    .toggle-assistant-btn {
+      background: #e95420;
+      color: #fff;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+    .toggle-assistant-btn:hover { background: var(--accent-hover); }
+    @media (max-width: 900px) {
+      .app-shell { flex-direction: column; }
+      .assistant-pane { width: 100%; max-width: none; height: 340px; position: static; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <button id="toggle-assistant-btn" class="toggle-assistant-btn" onclick="toggleAssistantPane()">Hide Assistant TUI</button>
       <span class="brand-dot"></span>
       <h1>Testflinger Desktop</h1>
     </div>
     <div id="auth-badge" class="header-meta">Connecting to server...</div>
   </header>
 
+  <div class="app-shell">
+    <aside id="assistant-pane" class="assistant-pane">
+      <div class="assistant-header">
+        <div>
+          <h2>Plain-Text / LLM Assistant</h2>
+          <div style="font-size:0.74rem; color:#8b949e;">Available on every screen</div>
+        </div>
+        <button class="assistant-chip" onclick="showTab('settings')">Model Settings &rarr;</button>
+      </div>
+      <div class="assistant-chips">
+        <button class="assistant-chip" onclick="quickAsk('Check system health')">System health</button>
+        <button class="assistant-chip" onclick="quickAsk('Find ready intel queues')">Ready Intel queues</button>
+        <button class="assistant-chip" onclick="quickAsk('Prepare a noble job on mir-intel-noble')">New Noble job</button>
+        <button class="assistant-chip" onclick="quickAsk('List my jobs')">My jobs</button>
+      </div>
+      <div id="assistant-messages" class="assistant-messages">
+        <div class="msg msg-bot">Hi! Ask me in plain English to check system health, find available devices, prepare a test job, or inspect your jobs.</div>
+      </div>
+      <div class="assistant-input">
+        <input id="assistant-text" type="text" placeholder="Ask in plain English..." onkeydown="if(event.key==='Enter') sendAssistantMsg()" />
+        <button class="btn" style="padding:7px 12px; font-size:0.84rem;" onclick="sendAssistantMsg()">Send</button>
+      </div>
+    </aside>
+
+    <div class="workspace-area">
   <nav>
     <button class="active" data-tab="overview" onclick="showTab('overview', this)">Overview &amp; Health</button>
     <button data-tab="create" onclick="showTab('create', this)">+ New Test Job</button>
     <button data-tab="jobs" onclick="showTab('jobs', this)">My Jobs</button>
     <button data-tab="monitor" onclick="showTab('monitor', this)">Live Monitor</button>
     <button data-tab="results" onclick="showTab('results', this)">Results &amp; Files</button>
-    <button data-tab="admin" onclick="showTab('admin', this)">Secrets &amp; Permissions</button>
+    <button data-tab="settings" onclick="showTab('settings', this)">Settings</button>
   </nav>
 
   <main>
@@ -375,9 +509,11 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
 
           <div class="field">
             <label for="f-queue">Target Device Queue *</label>
-            <p class="help">Which group of lab machines should run this test. Pick one from the list or type a queue name.</p>
-            <input id="f-queue" type="text" list="queue-options" placeholder="Choose or type a device queue..." onchange="onQueueSelected()" />
-            <datalist id="queue-options"></datalist>
+            <p class="help">Which group of lab machines should run this test. Filter by keyword or pick directly from the dropdown.</p>
+            <input id="f-queue-filter" type="text" placeholder="Filter queue list (e.g. intel, noble, dell)..." oninput="populateQueueDropdown()" style="margin-bottom:6px;" />
+            <select id="f-queue" onchange="onQueueSelected()">
+              <option value="">Loading available device queues...</option>
+            </select>
           </div>
         </div>
 
@@ -534,8 +670,50 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </div>
     </section>
 
-    <!-- TAB 6: SECRETS & PERMISSIONS -->
-    <section id="admin">
+    <!-- TAB 6: SETTINGS (AI MODEL SETTINGS + SECRETS & PERMISSIONS) -->
+    <section id="settings">
+      <div class="card">
+        <h2>AI Model Settings</h2>
+        <p class="muted">Configure an optional OpenAI-compatible LLM (such as OpenAI or a local Ollama server) for the left-side Assistant panel. Leave the endpoint blank to use the built-in Testflinger assistant.</p>
+        <div id="llm-feedback"></div>
+        <div class="row-2">
+          <div class="field">
+            <label for="s-llm-url">OpenAI-Compatible Endpoint URL</label>
+            <p class="help">Chat completions URL (for example: <code>https://api.openai.com/v1/chat/completions</code> or <code>http://127.0.0.1:11434/v1/chat/completions</code>).</p>
+            <input id="s-llm-url" type="text" placeholder="http://127.0.0.1:11434/v1/chat/completions" />
+          </div>
+          <div class="field">
+            <label for="s-llm-model">Model Name</label>
+            <p class="help">The model identifier to request from the endpoint (e.g. <em>gpt-4o-mini</em>, <em>o3-mini</em>, <em>llama3.2</em>).</p>
+            <input id="s-llm-model" type="text" placeholder="e.g. gpt-4o-mini or llama3.2" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field">
+            <label for="s-llm-effort">Reasoning Effort</label>
+            <p class="help">For reasoning models, controls how deeply the model thinks before replying.</p>
+            <select id="s-llm-effort">
+              <option value="">Default / Off</option>
+              <option value="low">Low — fastest replies</option>
+              <option value="medium">Medium — balanced</option>
+              <option value="high">High — deepest reasoning</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="s-llm-key">API Key (Session Memory Only)</label>
+            <p class="help">Never saved to disk or shown back. Leave blank to keep the currently loaded key.</p>
+            <input id="s-llm-key" type="password" placeholder="sk-... (optional for local Ollama)" />
+            <div id="llm-key-badge" class="muted" style="margin-top:4px;"></div>
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn" onclick="saveLlmSettings(false)">Save Model Settings</button>
+          <button class="btn-sec" onclick="saveLlmSettings(true)">Clear Saved API Key</button>
+        </div>
+      </div>
+
+      <h2 style="margin: 22px 0 12px; font-size: 1.12rem;">Secrets &amp; Permissions</h2>
+
       <div class="card">
         <h3>Save a Private Secret</h3>
         <p class="muted">Secrets let your test commands use passwords or API tokens without writing them inside a job. Secret values are sent securely to Testflinger and are <strong>never</strong> stored locally or shown back.</p>
@@ -581,6 +759,8 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       </div>
     </section>
   </main>
+    </div>
+  </div>
 
   <script>
     const token = new URLSearchParams(window.location.search).get('token') || '';
@@ -639,7 +819,9 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     }
 
     function pickQueueForNewJob(queueName) {
-      document.getElementById('f-queue').value = queueName;
+      const filterEl = document.getElementById('f-queue-filter');
+      if (filterEl) filterEl.value = '';
+      populateQueueDropdown(queueName);
       showTab('create');
       onQueueSelected();
     }
@@ -700,7 +882,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
 
       cachedQueues = h.queues || [];
-      populateQueueDatalist();
+      populateQueueDropdown();
       renderQueuesTable();
 
       const offCard = document.getElementById('offline-card');
@@ -715,13 +897,43 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
     }
 
-    function populateQueueDatalist() {
-      const dl = document.getElementById('queue-options');
-      dl.innerHTML = cachedQueues
-        .filter(q => q.available_agents > 0)
-        .concat(cachedQueues.filter(q => q.available_agents === 0))
-        .map(q => `<option value="${esc(q.queue)}">${esc(q.queue)} (${q.available_agents} ready)</option>`)
-        .join('');
+    function populateQueueDropdown(preselect) {
+      const sel = document.getElementById('f-queue');
+      if (!sel) return;
+      const current = preselect !== undefined ? preselect : sel.value;
+      const term = ((document.getElementById('f-queue-filter') || {}).value || '').trim().toLowerCase();
+
+      const matches = cachedQueues.filter(q => !term || q.queue.toLowerCase().includes(term));
+      const ready = matches.filter(q => q.available_agents > 0).sort((a, b) => b.available_agents - a.available_agents);
+      const other = matches.filter(q => q.available_agents === 0).sort((a, b) => a.queue.localeCompare(b.queue));
+
+      if (matches.length === 0) {
+        sel.innerHTML = '<option value="">No matching device queues found</option>';
+        return;
+      }
+
+      let html = '<option value="">— Select a device queue —</option>';
+      if (ready.length > 0) {
+        html += '<optgroup label="Ready Now (Available Devices)">' +
+          ready.map(q => `<option value="${esc(q.queue)}">${esc(q.queue)} — ${q.available_agents} ready</option>`).join('') +
+          '</optgroup>';
+      }
+      if (other.length > 0) {
+        html += '<optgroup label="Currently Busy or Offline">' +
+          other.map(q => `<option value="${esc(q.queue)}">${esc(q.queue)} (${q.busy_agents} busy, ${q.offline_agents} offline)</option>`).join('') +
+          '</optgroup>';
+      }
+      sel.innerHTML = html;
+
+      if (current) {
+        if (![...sel.options].some(o => o.value === current)) {
+          const opt = document.createElement('option');
+          opt.value = current;
+          opt.textContent = current;
+          sel.appendChild(opt);
+        }
+        sel.value = current;
+      }
     }
 
     function renderQueuesTable() {
@@ -1038,9 +1250,101 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       };
     }
 
+    function toggleAssistantPane() {
+      const pane = document.getElementById('assistant-pane');
+      const btn = document.getElementById('toggle-assistant-btn');
+      const isHidden = pane.classList.toggle('hidden');
+      btn.textContent = isHidden ? 'Open Assistant TUI' : 'Hide Assistant TUI';
+    }
+
+    function appendChat(role, text) {
+      const box = document.getElementById('assistant-messages');
+      const div = document.createElement('div');
+      div.className = 'msg ' + (role === 'user' ? 'msg-user' : 'msg-bot');
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function quickAsk(prompt) {
+      document.getElementById('assistant-text').value = prompt;
+      sendAssistantMsg();
+    }
+
+    async function loadLlmSettings() {
+      const r = await fetch('/api/settings/llm', { headers: authHdr() });
+      if (!r.ok) return;
+      const d = await r.json();
+      document.getElementById('s-llm-url').value = d.endpoint_url || '';
+      document.getElementById('s-llm-model').value = d.model || '';
+      document.getElementById('s-llm-effort').value = d.reasoning_effort || '';
+      document.getElementById('llm-key-badge').innerHTML = d.has_api_key
+        ? '<span class="pill pill-ok">API key loaded in memory for this session</span>'
+        : 'No API key loaded.';
+    }
+
+    async function saveLlmSettings(clearKey) {
+      const fb = document.getElementById('llm-feedback');
+      const payload = {
+        endpoint_url: document.getElementById('s-llm-url').value.trim() || null,
+        model: document.getElementById('s-llm-model').value.trim() || null,
+        reasoning_effort: document.getElementById('s-llm-effort').value || null,
+        api_key: clearKey ? null : (document.getElementById('s-llm-key').value.trim() || null),
+        clear_api_key: !!clearKey,
+      };
+      const r = await fetch('/api/settings/llm', {
+        method: 'POST',
+        headers: jsonHdr(),
+        body: JSON.stringify(payload),
+      });
+      document.getElementById('s-llm-key').value = '';
+      if (!r.ok) {
+        fb.innerHTML = '<div class="alert alert-err">Could not save AI model settings.</div>';
+        return;
+      }
+      fb.innerHTML = '<div class="alert alert-ok">AI model settings saved for this session.</div>';
+      loadLlmSettings();
+    }
+
+    async function sendAssistantMsg() {
+      const input = document.getElementById('assistant-text');
+      const msg = input.value.trim();
+      if (!msg) return;
+      input.value = '';
+      appendChat('user', msg);
+
+      try {
+        const r = await fetch('/api/assistant/chat', {
+          method: 'POST',
+          headers: jsonHdr(),
+          body: JSON.stringify({ message: msg }),
+        });
+        const data = await r.json();
+        appendChat('bot', data.reply || 'Done.');
+
+        if (data.action) {
+          if (data.action.type === 'switch_tab') {
+            showTab(data.action.tab);
+          } else if (data.action.type === 'refresh_health') {
+            loadHealth();
+          } else if (data.action.type === 'refresh_jobs') {
+            loadJobs();
+          } else if (data.action.type === 'prefill_job') {
+            document.getElementById('f-label').value = data.action.label || '';
+            document.getElementById('f-distro').value = data.action.distro || 'noble';
+            document.getElementById('f-cmds').value = data.action.test_cmds || '';
+            pickQueueForNewJob(data.action.job_queue || '');
+          }
+        }
+      } catch (err) {
+        appendChat('bot', 'Could not reach the local assistant endpoint.');
+      }
+    }
+
     loadAuth();
     loadHealth();
     loadJobs();
+    loadLlmSettings();
     connectSse();
   </script>
 </body>

@@ -32,8 +32,8 @@ impl ClientConfig {
         let parsed = Url::parse(server_url)?;
         Ok(Self {
             server_url: parsed,
-            connect_timeout: Duration::from_secs(10),
-            request_timeout: Duration::from_secs(15),
+            connect_timeout: Duration::from_secs(15),
+            request_timeout: Duration::from_secs(45),
             max_retries: 5,
             backoff_base: Duration::from_secs(1),
             backoff_max: Duration::from_secs(60),

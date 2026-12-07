@@ -39,7 +39,7 @@ impl Tab {
             Self::Jobs => "2: My Jobs",
             Self::LiveMonitor => "3: Live Monitor",
             Self::ResultsArtifacts => "4: Results & Files",
-            Self::AdminSecrets => "5: Secrets & Access",
+            Self::AdminSecrets => "5: Settings",
         }
     }
 
@@ -152,6 +152,8 @@ pub enum TuiCommand {
     LoadResults(String),
     /// Download artifacts for the given job ID.
     DownloadArtifacts(String),
+    /// Handle a plain-text prompt from the left-side Assistant pane.
+    AssistantPrompt(String),
 }
 
 /// Complete, pure UI state for `tfmgr-tui`.
@@ -193,6 +195,14 @@ pub struct AppState {
     pub new_job_form: Option<NewJobForm>,
     /// Whether the plain-English Help overlay is visible.
     pub show_help: bool,
+    /// Whether the left-side Plain-Text / LLM Assistant pane is open (available on all tabs).
+    pub assistant_open: bool,
+    /// Whether keyboard input is currently focused in the Assistant input box.
+    pub assistant_focused: bool,
+    /// Current draft message in the Assistant input box.
+    pub assistant_input: String,
+    /// Plain-text conversation history in the Assistant pane.
+    pub assistant_messages: Vec<(String, String)>,
     /// Status footer message.
     pub status_message: String,
     /// Vertical scroll offset for log/results views.
@@ -229,9 +239,16 @@ impl AppState {
             pending_confirm: None,
             new_job_form: None,
             show_help: false,
-            status_message:
-                "Welcome! Press ? for a quick guide, Tab to switch views, n to start a new job."
+            assistant_open: false,
+            assistant_focused: false,
+            assistant_input: String::new(),
+            assistant_messages: vec![(
+                "Assistant".to_owned(),
+                "Hi! Type a plain-English request (e.g. 'check health', 'new job') and press Enter."
                     .to_owned(),
+            )],
+            status_message:
+                "Welcome! Press a for Assistant pane, ? for Quick Guide, n for New Job.".to_owned(),
             scroll_offset: 0,
         }
     }
@@ -375,8 +392,50 @@ impl AppState {
             };
         }
 
+        // 3b. Left-side Plain-Text Assistant input mode.
+        if self.assistant_open && self.assistant_focused {
+            match key.code {
+                KeyCode::Esc => {
+                    self.assistant_focused = false;
+                    self.status_message =
+                        "Returned focus to main panel (press a to close Assistant).".to_owned();
+                    return TuiCommand::None;
+                }
+                KeyCode::Enter => {
+                    let prompt = self.assistant_input.trim().to_owned();
+                    self.assistant_input.clear();
+                    if prompt.is_empty() {
+                        return TuiCommand::None;
+                    }
+                    self.assistant_messages
+                        .push(("You".to_owned(), prompt.clone()));
+                    return TuiCommand::AssistantPrompt(prompt);
+                }
+                KeyCode::Backspace => {
+                    self.assistant_input.pop();
+                    return TuiCommand::None;
+                }
+                KeyCode::Char(ch) => {
+                    self.assistant_input.push(ch);
+                    return TuiCommand::None;
+                }
+                _ => return TuiCommand::None,
+            }
+        }
+
         // 4. Normal navigation & actions.
         match key.code {
+            KeyCode::Char('a') => {
+                self.assistant_open = !self.assistant_open;
+                self.assistant_focused = self.assistant_open;
+                self.status_message = if self.assistant_open {
+                    "Assistant open on left — type plain English & press Enter (Esc leaves input)."
+                        .to_owned()
+                } else {
+                    "Assistant pane hidden.".to_owned()
+                };
+                TuiCommand::None
+            }
             KeyCode::Char('?') => {
                 self.show_help = true;
                 TuiCommand::None

@@ -1,6 +1,7 @@
 //! Local web dashboard for `tfmgr`.
 
 pub mod assets;
+pub mod assistant;
 pub mod security;
 pub mod server;
 

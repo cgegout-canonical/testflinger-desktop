@@ -110,6 +110,19 @@ fn key_navigation_confirmation_and_poll_events() {
         TuiCommand::SubmitJob(_)
     ));
 
+    // Left-side Assistant pane toggles with `a` across all tabs and submits prompts
+    state.handle_key(key(KeyCode::Char('a')));
+    assert!(state.assistant_open && state.assistant_focused);
+    for ch in "check health".chars() {
+        state.handle_key(key(KeyCode::Char(ch)));
+    }
+    assert_eq!(
+        state.handle_key(key(KeyCode::Enter)),
+        TuiCommand::AssistantPrompt("check health".to_owned())
+    );
+    state.handle_key(key(KeyCode::Esc));
+    assert!(state.assistant_open && !state.assistant_focused);
+
     // Quit
     assert_eq!(state.handle_key(key(KeyCode::Char('q'))), TuiCommand::Quit);
 }

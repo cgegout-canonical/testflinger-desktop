@@ -146,6 +146,40 @@ pub async fn run_tui(
                         }
                     }
                 }
+                TuiCommand::AssistantPrompt(prompt) => {
+                    let lower = prompt.to_ascii_lowercase();
+                    let reply = if lower.contains("health") {
+                        refresh_state(&client, &storage, &coordinator, &mut state).await;
+                        state.active_tab = Tab::Overview;
+                        if let Some(h) = &state.system_health {
+                            let ready = h.agent_state_counts.get("waiting").copied().unwrap_or(0);
+                            format!(
+                                "Server is {} ({} ms). {} devices ready across {} queues.",
+                                if h.reachable { "Online" } else { "Unreachable" },
+                                h.latency_ms.unwrap_or(0),
+                                ready,
+                                h.queues.len()
+                            )
+                        } else {
+                            "Could not load system health right now.".to_owned()
+                        }
+                    } else if lower.contains("new job")
+                        || lower.contains("create")
+                        || lower.contains("prepare")
+                    {
+                        state.assistant_focused = false;
+                        state.new_job_form = Some(crate::state::NewJobForm::default());
+                        "Opened the guided New Test Job form for you!".to_owned()
+                    } else if lower.contains("job") {
+                        state.active_tab = Tab::Jobs;
+                        format!("Switched to My Jobs ({} tracked).", state.jobs.len())
+                    } else {
+                        "Try asking: 'check health', 'show jobs', or 'new job'.".to_owned()
+                    };
+                    state
+                        .assistant_messages
+                        .push(("Assistant".to_owned(), reply));
+                }
             }
         }
     }

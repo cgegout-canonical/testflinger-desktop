@@ -55,6 +55,8 @@ pub struct WebState {
     pub expected_authority: String,
     /// Random launch session token required on `/api/*`.
     pub session_token: String,
+    /// In-memory AI model settings (endpoint, model, effort, API key).
+    pub llm_settings: Arc<tokio::sync::RwLock<crate::assistant::LlmSettings>>,
 }
 
 /// Build the `axum::Router` with security middleware and all REST/SSE endpoints.
@@ -75,6 +77,11 @@ pub fn build_router(state: Arc<WebState>) -> Router {
         .route("/admin/permissions", get(api_admin_permissions))
         .route("/secrets/{*path}", put(api_put_secret))
         .route("/secrets/{*path}", delete(api_delete_secret))
+        .route(
+            "/settings/llm",
+            get(api_get_llm_settings).post(api_update_llm_settings),
+        )
+        .route("/assistant/chat", post(api_assistant_chat))
         .route("/events", get(api_sse_events))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -123,6 +130,9 @@ pub async fn run_web_server(
         artifacts_root: config.artifacts_root,
         expected_authority: authority.clone(),
         session_token: token.clone(),
+        llm_settings: Arc::new(tokio::sync::RwLock::new(
+            crate::assistant::LlmSettings::from_env(),
+        )),
     });
 
     let app = build_router(state);
@@ -592,6 +602,46 @@ async fn api_delete_secret(
         Ok(()) => Json(serde_json::json!({"deleted": true, "path": secret_path})).into_response(),
         Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
     }
+}
+
+async fn api_get_llm_settings(State(state): State<Arc<WebState>>) -> Response {
+    let guard = state.llm_settings.read().await;
+    Json(guard.to_safe_view()).into_response()
+}
+
+async fn api_update_llm_settings(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<crate::assistant::UpdateLlmSettingsRequest>,
+) -> Response {
+    let mut guard = state.llm_settings.write().await;
+    guard.endpoint_url = body
+        .endpoint_url
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    guard.model = body
+        .model
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    guard.reasoning_effort = body
+        .reasoning_effort
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+
+    if body.clear_api_key {
+        guard.api_key = None;
+    } else if let Some(key) = body.api_key.filter(|s| !s.trim().is_empty()) {
+        guard.api_key = Some(SecretString::new(key.trim()));
+    }
+
+    Json(guard.to_safe_view()).into_response()
+}
+
+async fn api_assistant_chat(
+    State(state): State<Arc<WebState>>,
+    Json(body): Json<crate::assistant::AssistantChatRequest>,
+) -> Response {
+    let resp = crate::assistant::handle_chat(&state, body).await;
+    Json(resp).into_response()
 }
 
 async fn api_sse_events(

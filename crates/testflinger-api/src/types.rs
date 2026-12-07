@@ -1,9 +1,18 @@
 //! Typed request and response models matching `server/src/testflinger/api/schemas.py`.
 
 use crate::secret::SecretString;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: Deserializer<'de>,
+{
+    let opt = Option::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
 
 /// Testflinger execution phases.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -412,16 +421,16 @@ pub struct AgentLink {
 }
 
 /// Lightweight summary of the job currently assigned to an agent.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct AgentJobSummary {
-    /// Job UUID.
-    pub job_id: String,
+    /// Job UUID (absent when the server sends `{}` for an idle agent).
+    pub job_id: Option<String>,
     /// Submitter client ID.
     pub submitted_by: Option<String>,
     /// Creation time.
-    pub created_at: Option<String>,
+    pub created_at: Option<serde_json::Value>,
     /// Start time.
-    pub started_at: Option<String>,
+    pub started_at: Option<serde_json::Value>,
     /// Queue name.
     pub job_queue: Option<String>,
     /// Job state.
@@ -429,7 +438,7 @@ pub struct AgentJobSummary {
     /// Job priority.
     pub job_priority: Option<i32>,
     /// Job tags.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub tags: Vec<String>,
 }
 
@@ -456,7 +465,7 @@ pub struct AgentData {
     /// Current state (e.g., `waiting`, `provision`, `test`, `offline`).
     pub state: Option<String>,
     /// Queues serviced by this agent.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub queues: Vec<String>,
     /// Lab location.
     pub location: Option<String>,
@@ -471,10 +480,10 @@ pub struct AgentData {
     /// Provisioning streak.
     pub provision_streak: Option<ProvisionStreak>,
     /// External links.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub links: Vec<AgentLink>,
-    /// Last update timestamp.
-    pub updated_at: Option<String>,
+    /// Last update timestamp (string or MongoDB `$date` object depending on server version).
+    pub updated_at: Option<serde_json::Value>,
 }
 
 /// Job summary returned by `GET /v1/queues/{queue}/jobs`.

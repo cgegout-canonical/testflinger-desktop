@@ -21,12 +21,23 @@ pub fn render(frame: &mut Frame<'_>, state: &AppState) {
 
     render_tabs(frame, chunks[0], state);
 
+    let main_area = if state.assistant_open {
+        let split = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(34), Constraint::Percentage(66)])
+            .split(chunks[1]);
+        render_assistant_pane(frame, split[0], state);
+        split[1]
+    } else {
+        chunks[1]
+    };
+
     match state.active_tab {
-        Tab::Overview => render_overview(frame, chunks[1], state),
-        Tab::Jobs => render_jobs(frame, chunks[1], state),
-        Tab::LiveMonitor => render_live_monitor(frame, chunks[1], state),
-        Tab::ResultsArtifacts => render_results_artifacts(frame, chunks[1], state),
-        Tab::AdminSecrets => render_admin_secrets(frame, chunks[1], state),
+        Tab::Overview => render_overview(frame, main_area, state),
+        Tab::Jobs => render_jobs(frame, main_area, state),
+        Tab::LiveMonitor => render_live_monitor(frame, main_area, state),
+        Tab::ResultsArtifacts => render_results_artifacts(frame, main_area, state),
+        Tab::AdminSecrets => render_admin_secrets(frame, main_area, state),
     }
 
     render_footer(frame, chunks[2], state);
@@ -370,16 +381,39 @@ fn phase_label(phase: TestPhase) -> &'static str {
 }
 
 fn render_admin_secrets(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let llm_url = std::env::var("TFMGR_LLM_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Built-in Testflinger Assistant (no external LLM)".to_owned());
+    let llm_model = std::env::var("TFMGR_LLM_MODEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Default".to_owned());
+    let llm_effort = std::env::var("TFMGR_LLM_EFFORT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "Default".to_owned());
+
     let mut lines = vec![
         Line::from(Span::styled(
-            "Private Secrets",
+            "AI Model Settings",
+            Style::default().add_modifier(Modifier::BOLD),
+        )),
+        Line::from(format!("  Endpoint: {llm_url}")),
+        Line::from(format!("  Model:    {llm_model}  |  Effort: {llm_effort}")),
+        Line::from(
+            "  Configure endpoints, models, reasoning effort, and API keys in `tfmgr web` -> Settings.",
+        ),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Secrets & Permissions",
             Style::default().add_modifier(Modifier::BOLD),
         )),
         Line::from(
             "  Secrets keep passwords/tokens out of test jobs. They are never saved locally or shown here.",
         ),
         Line::from(
-            "  Use the Web UI (`tfmgr web`) or `tfmgr secret write <name>` to store a secret safely.",
+            "  Use `tfmgr web` -> Settings or `tfmgr secret write <name>` to store a secret safely.",
         ),
         Line::from(""),
         Line::from(Span::styled(
@@ -413,7 +447,7 @@ fn render_admin_secrets(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(" Secrets & Access "),
+                .title(" Settings (AI Model + Secrets & Permissions) "),
         )
         .wrap(Wrap { trim: false })
         .scroll((state.scroll_offset, 0));
@@ -527,13 +561,65 @@ fn render_help_modal(frame: &mut Frame<'_>) {
     frame.render_widget(modal, area);
 }
 
+fn render_assistant_pane(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(4), Constraint::Length(3)])
+        .split(area);
+
+    let mut lines: Vec<Line<'_>> = Vec::new();
+    for (who, text) in &state.assistant_messages {
+        let color = if who == "You" {
+            Color::Yellow
+        } else {
+            Color::Cyan
+        };
+        lines.push(Line::from(Span::styled(
+            format!("{who}:"),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        )));
+        for l in text.lines() {
+            lines.push(Line::from(format!("  {l}")));
+        }
+        lines.push(Line::from(""));
+    }
+
+    let history = Paragraph::new(lines)
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .title(" Assistant (all tabs) ")
+                .border_style(Style::default().fg(Color::Cyan)),
+        )
+        .wrap(Wrap { trim: false });
+    frame.render_widget(history, chunks[0]);
+
+    let cursor = if state.assistant_focused { "█" } else { "" };
+    let input = Paragraph::new(format!("> {}{cursor}", state.assistant_input)).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title(if state.assistant_focused {
+                " Type plain English (Enter=Send, Esc=Done) "
+            } else {
+                " Press `a` to focus/hide "
+            })
+            .border_style(Style::default().fg(if state.assistant_focused {
+                Color::Yellow
+            } else {
+                Color::DarkGray
+            })),
+    );
+    frame.render_widget(input, chunks[1]);
+}
+
 fn render_footer(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
     let top_line = if let Some(PendingConfirm::CancelJob(id)) = &state.pending_confirm {
         format!("CONFIRM: Cancel job {id}? Press y to confirm or n to keep it running.")
     } else {
         state.status_message.clone()
     };
-    let shortcuts = "Tab/1-5: Switch view | n: New Job | r: Refresh | ?: Quick Guide | q: Quit";
+    let shortcuts =
+        "a: Assistant | Tab/1-5: Switch view | n: New Job | r: Refresh | ?: Guide | q: Quit";
     let footer = Paragraph::new(vec![
         Line::from(top_line),
         Line::from(Span::styled(
