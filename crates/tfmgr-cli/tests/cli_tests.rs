@@ -1,0 +1,342 @@
+use clap::Parser;
+use tempfile::TempDir;
+use testflinger_api::{ApiError, AuthStore, SecretString, StoredCredentials};
+use tfmgr_cli::{
+    Cli, EXIT_AUTH, EXIT_JOB_CANCELLED, EXIT_JOB_FAILED, EXIT_NETWORK, EXIT_OK, dispatch,
+    exit_code_for_error,
+};
+use url::Url;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn seed_auth(server_uri: &str, config_dir: &std::path::Path) {
+    let url = Url::parse(server_uri).unwrap();
+    let store = AuthStore::with_config_dir(config_dir, &url);
+    store
+        .write(&StoredCredentials {
+            client_id: "alice@canonical.com".to_owned(),
+            refresh_token: SecretString::new("rt-seed"),
+        })
+        .unwrap();
+}
+
+async fn run_cmd(args: &[&str]) -> (anyhow::Result<i32>, String) {
+    let mut full = vec!["tfmgr"];
+    full.extend_from_slice(args);
+    let cli = Cli::parse_from(full);
+    let mut buf = Vec::new();
+    let res = dispatch(cli, &mut buf).await;
+    let out = String::from_utf8(buf).unwrap();
+    (res, out)
+}
+
+#[test]
+fn exit_code_mapping_matches_specification() {
+    assert_eq!(
+        exit_code_for_error(&anyhow::Error::new(ApiError::Unauthorized(
+            "bad".to_owned()
+        ))),
+        EXIT_AUTH
+    );
+    assert_eq!(
+        exit_code_for_error(&anyhow::Error::new(ApiError::Forbidden("nope".to_owned()))),
+        EXIT_AUTH
+    );
+    assert_eq!(
+        exit_code_for_error(&anyhow::Error::new(ApiError::VpnBlocked)),
+        EXIT_NETWORK
+    );
+    assert_eq!(
+        exit_code_for_error(&anyhow::Error::new(ApiError::Timeout("slow".to_owned()))),
+        EXIT_NETWORK
+    );
+}
+
+#[tokio::test]
+async fn cli_server_auth_queue_agent_job_health_and_json_shapes() {
+    let server = MockServer::start().await;
+    let tmp = TempDir::new().unwrap();
+    let db = tmp.path().join("tfmgr.db");
+    let cfg_dir = tmp.path().join("config");
+    let art_dir = tmp.path().join("artifacts");
+    seed_auth(&server.uri(), &cfg_dir);
+
+    Mock::given(method("POST"))
+        .and(path("/v1/oauth2/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "eyJhbGciOiJIUzI1NiJ9.eyJwZXJtaXNzaW9ucyI6eyJjbGllbnRfaWQiOiJhbGljZUBjYW5vbmljYWwuY29tIiwicm9sZSI6ImFkbWluIn19.sig"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v1/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("Testflinger Server v9.9.9"))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v1/agents/queues"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "mir-intel-noble": "Intel Noble queue"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v1/agents/data"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+            {"name": "dawson-002", "state": "waiting", "queues": ["mir-intel-noble"], "provision_type": "maas"}
+        ])))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/v1/queues/wait_times"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/job"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "job_id": "job-cli-1"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/v1/job/job-cli-1/action"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+
+    let server_s = server.uri();
+    let db_s = db.to_str().unwrap();
+    let cfg_s = cfg_dir.to_str().unwrap();
+    let art_s = art_dir.to_str().unwrap();
+
+    // 1. server version --json
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--json",
+        "server",
+        "version",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["version"], "Testflinger Server v9.9.9");
+
+    // 2. queue list --json
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--json",
+        "queue",
+        "list",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["mir-intel-noble"], "Intel Noble queue");
+
+    // 3. agent list --json
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--json",
+        "agent",
+        "list",
+        "--state",
+        "waiting",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 1);
+
+    // 4. job submit + job list + job cancel --yes
+    let job_file = tmp.path().join("job.yaml");
+    std::fs::write(&job_file, "job_queue: mir-intel-noble\n").unwrap();
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--artifacts-dir",
+        art_s,
+        "--json",
+        "job",
+        "submit",
+        job_file.to_str().unwrap(),
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["job_id"], "job-cli-1");
+
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--json",
+        "job",
+        "list",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed.as_array().unwrap().len(), 1);
+
+    let (res, _) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "job",
+        "cancel",
+        "job-cli-1",
+        "--yes",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+
+    // 5. health system --json
+    let (res, out) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "--json",
+        "health",
+        "system",
+    ])
+    .await;
+    assert_eq!(res.unwrap(), EXIT_OK);
+    let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["reachable"], true);
+}
+
+#[tokio::test]
+async fn cli_job_monitor_exit_codes_for_passed_failed_and_cancelled() {
+    let server = MockServer::start().await;
+    let tmp = TempDir::new().unwrap();
+    let db = tmp.path().join("tfmgr.db");
+    let cfg_dir = tmp.path().join("config");
+    seed_auth(&server.uri(), &cfg_dir);
+
+    Mock::given(method("POST"))
+        .and(path("/v1/oauth2/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": "tok"
+        })))
+        .mount(&server)
+        .await;
+
+    for (jid, state, test_status) in [
+        ("j-pass", "complete", Some(0)),
+        ("j-fail", "completed", Some(1)),
+        ("j-cancel", "cancelled", None),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/result/{jid}/status")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "job_state": state,
+                "test_status": test_status
+            })))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/result/{jid}/log/output")))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"output": {}})),
+            )
+            .mount(&server)
+            .await;
+
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/result/{jid}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "job_state": state,
+                "test_status": test_status
+            })))
+            .mount(&server)
+            .await;
+    }
+
+    let server_s = server.uri();
+    let db_s = db.to_str().unwrap();
+    let cfg_s = cfg_dir.to_str().unwrap();
+
+    let (r1, _) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "job",
+        "monitor",
+        "j-pass",
+        "--interval-ms",
+        "10",
+    ])
+    .await;
+    assert_eq!(r1.unwrap(), EXIT_OK);
+
+    let (r2, _) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "job",
+        "monitor",
+        "j-fail",
+        "--interval-ms",
+        "10",
+    ])
+    .await;
+    assert_eq!(r2.unwrap(), EXIT_JOB_FAILED);
+
+    let (r3, _) = run_cmd(&[
+        "--server",
+        &server_s,
+        "--db",
+        db_s,
+        "--config-dir",
+        cfg_s,
+        "job",
+        "monitor",
+        "j-cancel",
+        "--interval-ms",
+        "10",
+    ])
+    .await;
+    assert_eq!(r3.unwrap(), EXIT_JOB_CANCELLED);
+}
