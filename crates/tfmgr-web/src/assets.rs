@@ -382,6 +382,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     </div>
     <div id="auth-badge" class="header-meta">Connecting to server...</div>
   </header>
+  <div id="auth-login-banner" class="hidden" style="background:#fff8db; border-bottom:1px solid #e6d08a; padding:10px 24px; font-size:0.9rem; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; color:#1b222c;"></div>
 
   <div class="app-shell">
     <aside id="assistant-pane" class="assistant-pane">
@@ -1101,12 +1102,82 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
       const d = await r.json();
       const who = d.client_id || 'Not signed in';
-      document.getElementById('auth-badge').innerHTML =
-        `<span>${esc(d.server_url)}</span> <span class="pill ${d.authenticated ? 'pill-ok' : 'pill-warn'}">${d.authenticated ? esc(who) : 'Sign-in needed'}</span>`;
+      if (d.authenticated) {
+        document.getElementById('auth-badge').innerHTML =
+          `<span>${esc(d.server_url)}</span> <span class="pill pill-ok">${esc(who)}</span>`;
+        const banner = document.getElementById('auth-login-banner');
+        if (banner) banner.classList.add('hidden');
+      } else {
+        document.getElementById('auth-badge').innerHTML =
+          `<span>${esc(d.server_url)}</span> <button type="button" id="sign-in-btn" class="pill pill-warn" style="border:1px solid #d4a72c; cursor:pointer; font-weight:700;" onclick="startWebSignIn()">Sign in &rarr;</button>`;
+      }
       document.getElementById('kpi-account').textContent = d.authenticated ? 'Signed In' : 'Not Signed In';
-      document.getElementById('kpi-account-sub').textContent = d.authenticated
-        ? `${who} — ${friendlyRole(d.role)}`
-        : 'Run `tfmgr auth login` in your terminal to sign in.';
+      document.getElementById('kpi-account-sub').innerHTML = d.authenticated
+        ? esc(`${who} — ${friendlyRole(d.role)}`)
+        : '<button type="button" onclick="startWebSignIn()" style="background:none; border:none; padding:0; color:var(--accent); font-weight:600; cursor:pointer; font-size:inherit;">Sign in with Ubuntu SSO (opens new tab) &rarr;</button>';
+    }
+
+    let authPollTimer = null;
+    async function startWebSignIn() {
+      const banner = document.getElementById('auth-login-banner');
+      // Open the new browser tab synchronously inside the click gesture so Chrome does not block it.
+      const loginTab = window.open('about:blank', '_blank');
+      if (banner) {
+        banner.classList.remove('hidden');
+        banner.innerHTML = '<span>Starting Ubuntu SSO sign-in with Testflinger...</span>';
+      }
+      try {
+        const r = await fetch('/api/auth/login/start', {
+          method: 'POST',
+          headers: authHdr(),
+        });
+        const data = await r.json();
+        if (!r.ok) {
+          if (loginTab && !loginTab.closed) loginTab.close();
+          if (banner) {
+            banner.innerHTML = `<span style="color:var(--err); font-weight:600;">Could not start sign-in: ${esc(data.error || ('HTTP ' + r.status))}</span><button type="button" class="btn-sec" style="padding:4px 10px; font-size:0.8rem;" onclick="document.getElementById('auth-login-banner').classList.add('hidden')">Dismiss</button>`;
+          }
+          return;
+        }
+        if (loginTab && !loginTab.closed) {
+          loginTab.location.href = data.verification_url;
+        }
+        if (banner) {
+          banner.innerHTML =
+            `<div><strong>Complete sign-in in the newly opened tab.</strong> Verification code: <code style="font-size:1rem; padding:2px 8px; background:#ffffff; border:1px solid #d4a72c; border-radius:4px;">${esc(data.user_code)}</code> &nbsp;<a href="${esc(data.verification_url)}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">Open Sign-In Tab Again &rarr;</a></div>` +
+            `<span class="muted">Waiting for confirmation...</span>`;
+        }
+        if (authPollTimer) clearInterval(authPollTimer);
+        const deadline = Date.now() + ((data.expires_in || 300) * 1000);
+        authPollTimer = setInterval(async () => {
+          if (Date.now() > deadline) {
+            clearInterval(authPollTimer);
+            authPollTimer = null;
+            if (banner) {
+              banner.innerHTML = '<span>Sign-in code expired. Click <strong>Sign in &rarr;</strong> to try again.</span>';
+            }
+            return;
+          }
+          try {
+            const st = await fetch('/api/auth/status', { headers: authHdr() });
+            if (st.ok) {
+              const info = await st.json();
+              if (info.authenticated) {
+                clearInterval(authPollTimer);
+                authPollTimer = null;
+                await loadAuth();
+                loadHealth();
+                loadJobs();
+              }
+            }
+          } catch (_) {}
+        }, 3000);
+      } catch (e) {
+        if (loginTab && !loginTab.closed) loginTab.close();
+        if (banner) {
+          banner.innerHTML = `<span style="color:var(--err); font-weight:600;">Sign-in request failed: ${esc(e.message || String(e))}</span>`;
+        }
+      }
     }
 
     async function loadHealth() {

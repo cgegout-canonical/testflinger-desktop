@@ -63,6 +63,7 @@ pub struct WebState {
 pub fn build_router(state: Arc<WebState>) -> Router {
     let api_routes = Router::new()
         .route("/auth/status", get(api_auth_status))
+        .route("/auth/login/start", post(api_auth_login_start))
         .route("/auth/oidc/init", post(api_oidc_init))
         .route("/health/system", get(api_health_system))
         .route("/queues", get(api_queues))
@@ -298,6 +299,37 @@ struct SafeAuthResponse {
     client_id: Option<String>,
     role: Option<String>,
     has_stored_refresh_token: bool,
+}
+
+#[derive(Serialize)]
+struct AuthLoginStartResponse {
+    verification_url: String,
+    verification_uri: String,
+    user_code: String,
+    expires_in: u64,
+}
+
+async fn api_auth_login_start(State(state): State<Arc<WebState>>) -> Response {
+    match state.client.auth().start_oidc_login().await {
+        Ok(init) => {
+            let verification_url = init
+                .verification_uri_complete
+                .clone()
+                .unwrap_or_else(|| init.verification_uri.clone());
+            let resp = AuthLoginStartResponse {
+                verification_url,
+                verification_uri: init.verification_uri.clone(),
+                user_code: init.user_code.clone(),
+                expires_in: init.expires_in,
+            };
+            let client = state.client.clone();
+            tokio::spawn(async move {
+                let _ = client.auth().poll_oidc_login(&init).await;
+            });
+            Json(resp).into_response()
+        }
+        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+    }
 }
 
 async fn api_auth_status(State(state): State<Arc<WebState>>) -> Response {

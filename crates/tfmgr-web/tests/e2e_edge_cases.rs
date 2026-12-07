@@ -1391,3 +1391,42 @@ async fn web_e2e_63_bind_with_fallback_picks_next_free_port_when_occupied() {
     assert!(fell_back);
     assert_ne!(bound_port, occupied_port);
 }
+
+#[tokio::test]
+async fn web_e2e_64_auth_login_start_returns_oidc_verification_url() {
+    let h = LiveWebHarness::start().await;
+    Mock::given(method("POST"))
+        .and(path("/oidc/auth-init"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "verification_uri": "https://login.ubuntu.com/device",
+            "verification_uri_complete": "https://login.ubuntu.com/device?user_code=ABCD-1234",
+            "user_code": "ABCD-1234",
+            "request_id": "req-web-login-1",
+            "interval": 5,
+            "expires_in": 300
+        })))
+        .mount(&h.mock_tf)
+        .await;
+
+    let resp = h.post("/api/auth/login/start").send().await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(
+        body["verification_url"],
+        "https://login.ubuntu.com/device?user_code=ABCD-1234"
+    );
+    assert_eq!(body["user_code"], "ABCD-1234");
+    assert_eq!(body["expires_in"], 300);
+
+    let html = h
+        .http
+        .get(&h.base_url)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(html.contains("startWebSignIn()"));
+    assert!(html.contains("id=\"auth-login-banner\""));
+}
