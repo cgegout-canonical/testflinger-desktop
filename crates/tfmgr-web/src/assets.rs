@@ -158,9 +158,10 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
     th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--surface-soft); }
     tr:hover td { background: #fafbfc; }
-    .field { margin-bottom: 16px; }
+    .field { margin-bottom: 16px; min-width: 0; }
     .field label { display: block; font-weight: 600; font-size: 0.92rem; margin-bottom: 4px; }
-    .field .help { font-size: 0.83rem; color: var(--muted); margin: 0 0 6px; }
+    .field .help { font-size: 0.83rem; color: var(--muted); margin: 0 0 6px; overflow-wrap: anywhere; }
+    code { overflow-wrap: anywhere; word-break: break-word; }
     input[type="text"], input[type="number"], input[type="password"], select, textarea {
       width: 100%;
       padding: 9px 12px;
@@ -854,18 +855,18 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           <button type="button" class="chip" onclick="applyLlmPreset('ollama')">Use Local Ollama</button>
         </div>
         <div id="llm-feedback"></div>
+        <div class="field">
+          <label for="s-llm-url">OpenAI-Compatible Endpoint URL</label>
+          <p class="help">
+            Chat completions URL by provider:<br/>
+            &bull; <strong>Google Gemini:</strong> <code>https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</code><br/>
+            &bull; <strong>OpenRouter:</strong> <code>https://openrouter.ai/api/v1/chat/completions</code><br/>
+            &bull; <strong>OpenAI:</strong> <code>https://api.openai.com/v1/chat/completions</code><br/>
+            &bull; <strong>Local Ollama:</strong> <code>http://127.0.0.1:11434/v1/chat/completions</code>
+          </p>
+          <input id="s-llm-url" type="text" placeholder="Click a provider above or paste its chat completions URL..." />
+        </div>
         <div class="row-2">
-          <div class="field">
-            <label for="s-llm-url">OpenAI-Compatible Endpoint URL</label>
-            <p class="help">
-              Chat completions URL by provider:<br/>
-              &bull; <strong>Google Gemini:</strong> <code>https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</code><br/>
-              &bull; <strong>OpenRouter:</strong> <code>https://openrouter.ai/api/v1/chat/completions</code><br/>
-              &bull; <strong>OpenAI:</strong> <code>https://api.openai.com/v1/chat/completions</code><br/>
-              &bull; <strong>Local Ollama:</strong> <code>http://127.0.0.1:11434/v1/chat/completions</code>
-            </p>
-            <input id="s-llm-url" type="text" placeholder="Click a provider above or paste its chat completions URL..." />
-          </div>
           <div class="field">
             <label for="s-llm-model">Model Name</label>
             <p class="help">
@@ -877,8 +878,6 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
             </p>
             <input id="s-llm-model" type="text" placeholder="e.g. gemini-2.5-flash, google/gemini-2.5-flash, gpt-4o-mini..." />
           </div>
-        </div>
-        <div class="row-2">
           <div class="field">
             <label for="s-llm-effort">Reasoning Effort</label>
             <p class="help">For reasoning models, controls how deeply the model thinks before replying.</p>
@@ -889,12 +888,12 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
               <option value="high">High — deepest reasoning</option>
             </select>
           </div>
-          <div class="field">
-            <label for="s-llm-key">API Key (Session Memory Only)</label>
-            <p class="help">Never saved to disk or shown back. Leave blank to keep the currently loaded key.</p>
-            <input id="s-llm-key" type="password" placeholder="sk-... (optional for local Ollama)" />
-            <div id="llm-key-badge" class="muted" style="margin-top:4px;"></div>
-          </div>
+        </div>
+        <div class="field">
+          <label for="s-llm-key">API Key (Session Memory Only)</label>
+          <p class="help">Never saved to disk or shown back. Leave blank to keep the currently loaded key.</p>
+          <input id="s-llm-key" type="password" placeholder="sk-... (optional for local Ollama)" />
+          <div id="llm-key-badge" class="muted" style="margin-top:4px;"></div>
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
           <button class="btn" onclick="saveLlmSettings(false)">Save Model Settings</button>
