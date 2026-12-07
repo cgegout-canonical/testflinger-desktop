@@ -1,141 +1,259 @@
-# tfmgr — Local Testflinger Manager
+# Testflinger Desktop (`tfmgr`)
 
-`tfmgr` is a local Rust control plane for interacting with one or more [Testflinger](https://ubuntu.com/docs/testflinger/latest/) servers (defaulting to `https://testflinger.canonical.com`). It provides a scriptable CLI, an interactive 5-tab terminal UI (`ratatui`), and a local web dashboard (`axum` + Server-Sent Events), backed by SQLite persistence and full credential interoperability with `testflinger-cli`.
+`tfmgr` is a local Rust control plane for [Testflinger](https://ubuntu.com/docs/testflinger/latest/) servers (defaulting to `https://testflinger.canonical.com`). It combines a scriptable **CLI**, an interactive 5-tab **TUI** (`ratatui`), and a secure **Local Web Dashboard** (`axum` + Server-Sent Events) backed by **SQLite** persistence and full credential interoperability with `testflinger-cli`.
 
 Licensed under the [MIT License](LICENSE).
 
-## Workspace Layout
+---
 
-```text
-crates/
-  testflinger-api   Async Rust HTTP client (tokio + reqwest/rustls), auth, retries
-  tfmgr-core        SQLite storage & migrations, job validation, health evaluator, poller, artifacts
-  tfmgr-tui         Interactive 5-tab terminal UI (ratatui + crossterm)
-  tfmgr-web         Local web dashboard (axum + SSE + embedded HTML/CSS/JS)
-  tfmgr-cli         Main `tfmgr` binary (clap)
-```
+## Zero-to-One Quick Tutorial
 
-Dependencies point one way: `tfmgr-cli` → `tfmgr-tui` & `tfmgr-web` → `tfmgr-core` → `testflinger-api`.
+Follow these steps to go from a fresh clone to running, monitoring, and inspecting Testflinger jobs via CLI, TUI, and the local Web UI.
 
-## Installation & Build
+### Prerequisites
 
-Requires stable Rust (`>= 1.85`, pinned via `rust-version` in `Cargo.toml`). TLS uses `rustls` with no OpenSSL dependency.
+- Linux (macOS best-effort)
+- Stable Rust toolchain (`rustc >= 1.85`, `cargo`)
+- Network/VPN access to your Testflinger server (e.g., `https://testflinger.canonical.com`)
+
+### Step 0: Clone & Build
 
 ```bash
+git clone https://github.com/cgegout-canonical/testflinger-desktop.git
+cd testflinger-desktop
 cargo build --release --bin tfmgr
-./target/release/tfmgr --help
 ```
 
-To run the full verification suite:
+Optionally install `tfmgr` onto your `PATH`:
 
 ```bash
-./scripts/check.sh
+cargo install --path crates/tfmgr-cli
+tfmgr --help
 ```
 
-## Configuration & Server Resolution
+> All examples below use `tfmgr`. If you haven't installed it globally, substitute `./target/release/tfmgr` or `./target/debug/tfmgr`.
 
-Active server resolution follows strict priority order:
-1. `--server <URL>` CLI flag
+### Step 1: Connect & Authenticate
+
+`tfmgr` resolves the active server in strict priority order:
+1. `--server <URL>` flag
 2. `TESTFLINGER_SERVER` environment variable
-3. Active server profile stored in SQLite (`~/.local/share/tfmgr/tfmgr.db`)
+3. Active server profile saved in SQLite (`~/.local/share/tfmgr/tfmgr.db`)
 4. Default: `https://testflinger.canonical.com`
 
-Credentials are read from and atomically written (`0600`) to `~/.config/testflinger-cli/<safe_hostname>/auth.conf` in INI format (`[AUTH]` with `client_id` and `refresh_token`), allowing seamless coexistence with `testflinger-cli`.
-
-## CLI Examples
-
-Every read command supports `--json` for machine-readable output. Human output goes to stdout; logs and progress go to stderr.
+Check server reachability (`GET /v1/`):
 
 ```bash
-# Authentication (OIDC device flow by default, or client credentials)
-tfmgr auth login
-tfmgr auth login --client-id my-ci-client
-tfmgr auth status --json
-tfmgr auth logout
-
-# Server profiles & reachability
-tfmgr server add staging https://testflinger.staging.example.com --activate
-tfmgr server list
-tfmgr server use staging
+export TESTFLINGER_SERVER="https://testflinger.canonical.com"
 tfmgr server version
+```
 
-# Queues & agents
-tfmgr queue list
+If you already logged in with `testflinger-cli`, `tfmgr` automatically reuses `~/.config/testflinger-cli/<safe_hostname>/auth.conf`:
+
+```bash
+tfmgr auth status
+```
+
+Otherwise, log in with OIDC device flow (or `--client-id` for service credentials):
+
+```bash
+# OIDC device login (prints verification URI and code)
+tfmgr auth login
+
+# Or client credentials (reads secret from hidden prompt or --secret-stdin)
+tfmgr auth login --client-id my-ci-client
+```
+
+To manage multiple servers (e.g., production and staging):
+
+```bash
+tfmgr server add prod https://testflinger.canonical.com --activate
+tfmgr server add staging https://testflinger.staging.example.com
+tfmgr server list
+tfmgr server use prod
+```
+
+### Step 2: Check System, Queue & Agent Health
+
+Before submitting a job, inspect server health, available queues, and waiting agents:
+
+```bash
+# Full system health (latency, auth, agent states, queue availability & backlog alerts)
+tfmgr health system
+
+# List waiting MAAS-provisioned Intel agents
+tfmgr agent list --state waiting --provision-type maas --queue intel
+
+# Inspect a specific queue and its images
 tfmgr queue status mir-intel-noble
 tfmgr queue images mir-intel-noble
 tfmgr queue restricted
 tfmgr queue wait-times mir-intel-noble
-tfmgr agent list --state waiting --provision-type maas --queue intel
-tfmgr agent show dawson-002
-tfmgr agent set-status dawson-002 offline --comment "maintenance" --yes
-
-# Jobs: validate, submit, manage, monitor, results, artifacts, templates
-tfmgr job validate test-job.yaml
-tfmgr job submit test-job.yaml --label smoke
-tfmgr job list --queue mir-intel-noble
-tfmgr job track <JOB_ID>
-tfmgr job search --tag smoke --match all --state active
-tfmgr job show <JOB_ID>
-tfmgr job position <JOB_ID>
-tfmgr job monitor <JOB_ID> --serial
-tfmgr job results <JOB_ID> --format markdown --save report.md
-tfmgr job artifacts <JOB_ID> --download --list --extract ./out
-tfmgr job events <JOB_ID>
-tfmgr job cancel <JOB_ID> --yes
-tfmgr job resubmit <JOB_ID>
-tfmgr job template save noble-check test-job.yaml --description "Ubuntu Noble check"
-
-# Health
-tfmgr health system --json
-tfmgr health job <JOB_ID>
-tfmgr health overview
-
-# Secrets (reads value from stdin or hidden prompt; never CLI args)
-tfmgr secret write my-app/token --expire-after 3600
-tfmgr secret delete my-app/token --yes
-
-# Admin (client permissions)
-tfmgr admin permissions list
-tfmgr admin permissions get my-ci-client
-tfmgr admin permissions set my-ci-client --role manager
-tfmgr admin permissions delete my-ci-client --yes
 ```
 
-## Interactive TUI
+> Add `--json` to any read command for stable, machine-readable JSON output.
 
-Launch with:
+### Step 3: Create, Validate & Submit Your First Job
+
+Create `my-first-job.yaml`:
+
+```yaml
+job_queue: mir-intel-noble
+tags:
+  - tutorial
+provision_data:
+  distro: noble
+test_data:
+  test_cmds: |
+    ssh -t ubuntu@$DEVICE_IP lsb_release -a
+```
+
+Validate it locally (checks YAML/JSON syntax, required `job_queue`, unknown keys as warnings, and optional attachment readability), then submit:
+
+```bash
+tfmgr job validate my-first-job.yaml
+tfmgr job submit my-first-job.yaml --label "first-run"
+```
+
+You can also save reusable templates and upload attachment tarballs:
+
+```bash
+tfmgr job template save noble-smoke my-first-job.yaml --description "Ubuntu Noble smoke check"
+tfmgr job submit my-first-job.yaml --attachment ./payload.tar.gz --attachment-timeout 300
+```
+
+### Step 4: Monitor Live Logs & Manage Jobs
+
+Track and monitor the job until it reaches a terminal state (`complete`, `completed`, or `cancelled`):
+
+```bash
+# Stream incremental stdout (add --serial for serial console logs)
+tfmgr job monitor <JOB_ID> --serial
+
+# Check queue position while waiting
+tfmgr job position <JOB_ID>
+
+# Inspect tracked jobs or search remote jobs by tag/state
+tfmgr job list
+tfmgr job search --tag tutorial --match all --state active
+
+# Cancel or clone & resubmit a job
+tfmgr job cancel <JOB_ID> --yes
+tfmgr job resubmit <JOB_ID> --label "retry"
+```
+
+`tfmgr job monitor` returns script-friendly exit codes: `0` (passed), `10` (failed), `11` (cancelled).
+
+### Step 5: Inspect Results, Failure Triage & Artifacts
+
+```bash
+# Evaluate per-job health (and 40-line failure triage if failed)
+tfmgr health job <JOB_ID>
+
+# Export results as text, JSON, or Markdown
+tfmgr job results <JOB_ID> --format markdown --save report.md
+
+# Download, inspect, and safely extract artifacts
+tfmgr job artifacts <JOB_ID> --download --list --extract ./job-artifacts
+
+# View structured job events
+tfmgr job events <JOB_ID>
+```
+
+### Step 6: Launch the Interactive TUI
 
 ```bash
 tfmgr tui
 ```
 
-### Keybindings
-
 | Key | Action |
 |---|---|
-| `1`–`5`, `Tab`, `Shift+Tab` | Switch tabs (`Overview`, `Jobs`, `Live Monitor`, `Results & Artifacts`, `Admin & Secrets`) |
-| `j` / `k` or `↓` / `↑` | Select job (in Jobs tab) or scroll content |
-| `r` | Refresh system health, jobs, and permissions |
+| `1`–`5`, `Tab`, `Shift+Tab` | Switch tabs: `Overview`, `Jobs`, `Live Monitor`, `Results & Artifacts`, `Admin & Secrets` |
+| `j` / `k` or `↓` / `↑` | Select job (Jobs tab) or scroll logs/panels |
+| `r` | Refresh health, tracked jobs, and permissions |
 | `c` | Cancel selected job (prompts `y`/`N` confirmation) |
-| `s` | Toggle serial log stream in Live Monitor |
-| `d` | Download artifacts for selected job in Results & Artifacts |
-| `q` or `Ctrl+C` | Quit and restore terminal |
+| `s` | Toggle serial logs in Live Monitor |
+| `d` | Download artifacts in Results & Artifacts |
+| `q` or `Ctrl+C` | Quit and cleanly restore terminal |
 
-## Local Web Dashboard
-
-Launch with:
+### Step 7: Launch the Local Web Dashboard
 
 ```bash
 tfmgr web --host 127.0.0.1 --port 8080
 ```
 
-At startup, `tfmgr web` prints a URL containing a randomly generated 256-bit session token:
+At startup, `tfmgr web` prints a tokenized local URL to stderr:
 
 ```text
-tfmgr web dashboard listening at http://127.0.0.1:8080/?token=<session-token>
+tfmgr web dashboard listening at http://127.0.0.1:8080/?token=<64-hex-session-token>
 ```
 
-Binding to a non-loopback `--host` is refused unless `--allow-remote` is explicitly passed (with a warning).
+Open that URL in your browser to use:
+- **Overview & Health** — live server reachability, latency, agent breakdown, and queue warnings
+- **Jobs** — tracked job table with one-click cancel
+- **Create Job** — YAML/JSON editor + multipart attachment uploader
+- **Live Monitor (SSE)** — real-time Server-Sent Events stream
+- **Results & Artifacts** — JSON results inspection & artifact download/listing
+- **Admin & Secrets** — role-gated permissions & agent controls
+
+> **Customizing the Web UI design:** The self-contained HTML, CSS, and JS live in [`crates/tfmgr-web/src/assets.rs`](crates/tfmgr-web/src/assets.rs), and the REST/SSE routes live in [`crates/tfmgr-web/src/server.rs`](crates/tfmgr-web/src/server.rs). Edit `assets.rs`, rebuild (`cargo build --bin tfmgr`), and restart `tfmgr web`.
+
+### Step 8: Secrets & Admin Operations
+
+```bash
+# Write a secret (value read from hidden prompt or --stdin; never a CLI argument)
+printf '%s\n' "my-secret" | tfmgr secret write my-app/api-key --stdin --expire-after 3600
+tfmgr secret delete my-app/api-key --yes
+
+# Admin / Manager operations (role-gated)
+tfmgr agent set-status dawson-002 offline --comment "PSU replacement" --yes
+tfmgr admin permissions list
+tfmgr admin permissions get ci-bot
+tfmgr admin permissions set ci-bot --role manager
+tfmgr admin permissions delete ci-bot --yes
+```
+
+---
+
+## Using `tfmgr` with Local Code Agents (agy, Codex, Claude Code)
+
+This repository ships ready-to-use agent skills under [`.agents/skills/`](.agents/skills/) using the standard `SKILL.md` format supported by **Antigravity (`agy`)**, **OpenAI Codex**, and **Claude Code**:
+
+| Skill | Purpose |
+|---|---|
+| [`tfmgr-auth-and-health`](.agents/skills/tfmgr-auth-and-health/SKILL.md) | Server profiles, OIDC/credential auth, reachability, system/queue/agent health checks |
+| [`tfmgr-jobs`](.agents/skills/tfmgr-jobs/SKILL.md) | Job discovery, YAML validation, submission, attachments, tracking, monitoring, cancel/resubmit |
+| [`tfmgr-results-artifacts`](.agents/skills/tfmgr-results-artifacts/SKILL.md) | Results export (JSON/text/Markdown), failure triage, streaming artifact download & safe extraction |
+| [`tfmgr-admin-secrets`](.agents/skills/tfmgr-admin-secrets/SKILL.md) | Stdin-only secrets management, agent state updates, and client permissions |
+| [`tfmgr-ui`](.agents/skills/tfmgr-ui/SKILL.md) | Running and customizing the `tfmgr tui` terminal UI and `tfmgr web` local dashboard |
+
+### Installing Skills Globally for Your Agent
+
+- **Antigravity (`agy`) & Codex** (reads `~/.agents/skills/` and project `.agents/skills/`):
+  ```bash
+  mkdir -p ~/.agents/skills
+  ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.agents/skills/
+  ```
+- **Claude Code** (reads `~/.claude/skills/` and project `.claude/skills/`):
+  ```bash
+  mkdir -p ~/.claude/skills
+  ln -s "$(pwd)/.agents/skills/"tfmgr-* ~/.claude/skills/
+  ```
+
+---
+
+## Workspace Architecture
+
+```text
+crates/
+  testflinger-api   Async HTTP client (tokio + reqwest/rustls), auth, 401 single-flight refresh, retries
+  tfmgr-core        SQLite storage (WAL + migrations), job validation, pure health evaluator, poller, artifacts
+  tfmgr-tui         Interactive 5-tab ratatui TUI (separated pure state + renderer)
+  tfmgr-web         Local axum web dashboard (SSE, embedded assets, Host/Origin/token security)
+  tfmgr-cli         Main `tfmgr` binary (clap)
+```
+
+Dependencies point strictly one way: `tfmgr-cli` → `tfmgr-tui` & `tfmgr-web` → `tfmgr-core` → `testflinger-api`.
 
 ## Exit Codes
 
@@ -149,11 +267,19 @@ Binding to a non-loopback `--host` is refused unless `--allow-remote` is explici
 | `10` | `job monitor`: job failed |
 | `11` | `job monitor`: job was cancelled |
 
-## Security Notes
+## Security Guarantees
 
-- Access tokens remain in memory only and are never written to disk or SQLite.
-- `auth.conf` is written atomically with mode `0600`; the SQLite database is also set to mode `0600` (WAL mode + busy timeout).
-- Tokens and secrets are wrapped in `SecretString` (redacted in `Debug` and `Display`) and never logged.
-- Secret values are read from stdin or a hidden prompt, never CLI arguments, and are never persisted locally.
-- The local web dashboard enforces `Host` and `Origin` header validation, requires the launch session token on all `/api/*` requests, and never returns access tokens, refresh tokens, or secret values.
-- Artifact extraction rejects absolute paths, `..` traversal, symlinks, hardlinks, device nodes, and enforces total extracted byte and file count limits.
+- **Zero disk persistence for access tokens & secrets**: Access tokens stay in memory only; secret values are never written to SQLite, logs, or templates.
+- **Strict file permissions**: `auth.conf` (atomic write) and `tfmgr.db` (SQLite WAL mode) are created with mode `0600`.
+- **Web dashboard hardening**: Binds to `127.0.0.1` by default (refuses non-loopback without `--allow-remote`), requires a random 256-bit launch session token on all `/api/*` routes, validates `Host` and `Origin` headers, and never returns tokens or secrets.
+- **Safe artifact extraction**: Rejects absolute paths, `..` traversal, symlinks, hardlinks, device nodes, and enforces total size and file-count limits.
+
+## Development & Verification
+
+Run all four quality gates locally:
+
+```bash
+./scripts/check.sh
+```
+
+This runs `cargo fmt --all -- --check`, `cargo build --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`. See [`docs/DEVIATIONS.md`](docs/DEVIATIONS.md) for upstream API verification notes.
