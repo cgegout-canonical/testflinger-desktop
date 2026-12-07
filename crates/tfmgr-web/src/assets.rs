@@ -404,6 +404,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     <div class="workspace-area">
   <nav>
     <button class="active" data-tab="overview" onclick="showTab('overview', this)">Overview &amp; Health</button>
+    <button data-tab="devices" onclick="showTab('devices', this)">Devices</button>
     <button data-tab="create" onclick="showTab('create', this)">+ New Test Job</button>
     <button data-tab="jobs" onclick="showTab('jobs', this)">My Jobs</button>
     <button data-tab="monitor" onclick="showTab('monitor', this)">Live Monitor</button>
@@ -490,6 +491,78 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           <thead><tr><th>Device Name</th><th>Operator Note</th></tr></thead>
           <tbody id="offline-body"></tbody>
         </table>
+      </div>
+    </section>
+
+    <!-- TAB 1B: DEVICES EXPLORER -->
+    <section id="devices">
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2>Lab Devices &amp; Capabilities Explorer</h2>
+            <div class="muted">Search all lab machines by hardware feature, GPU, CPU, brand, OS queue, or location. Click <strong>Use This Device</strong> on any available machine to start a test on it.</div>
+          </div>
+          <button class="btn-sec" onclick="loadDevices()">Refresh Devices</button>
+        </div>
+
+        <div class="row-2" style="margin-bottom:10px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="dev-search">Search Features, Capabilities, or Device Name</label>
+            <input id="dev-search" type="text" placeholder="e.g. nvidia gpu, intel noble, dell touchscreen, rpi..." oninput="resetDevicePageAndRender()" />
+          </div>
+          <div class="row-2" style="gap:10px;">
+            <div class="field" style="margin-bottom:0;">
+              <label for="dev-avail">Availability</label>
+              <select id="dev-avail" onchange="resetDevicePageAndRender()">
+                <option value="all">All Devices</option>
+                <option value="available" selected>Available Now (Ready)</option>
+                <option value="busy">Currently Busy</option>
+                <option value="offline">Offline</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="dev-prov">Provisioning Type</label>
+              <select id="dev-prov" onchange="resetDevicePageAndRender()">
+                <option value="">All Types</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="chips" style="margin-bottom:12px;">
+          <button type="button" class="chip" onclick="setDeviceFeature('')">All Features</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('intel')">Intel</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('amd')">AMD</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('nvidia')">NVIDIA / GPU</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('jetson')">Jetson / ARM</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('dell')">Dell</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('hp')">HP</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('touchscreen')">Touchscreen</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('noble')">Ubuntu Noble</button>
+          <button type="button" class="chip" onclick="setDeviceFeature('confidential')">Confidential Computing</button>
+        </div>
+
+        <div id="dev-summary" class="muted" style="margin-bottom:10px;">Loading devices...</div>
+
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Device &amp; Info</th>
+                <th>Capabilities &amp; Features</th>
+                <th>Type</th>
+                <th>Availability</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="devices-body">
+              <tr><td colspan="5" class="empty-state">Loading lab devices...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="dev-more-wrap" style="text-align:center; margin-top:14px;" class="hidden">
+          <button class="btn-sec" onclick="showMoreDevices()">Show More Devices</button>
+        </div>
       </div>
     </section>
 
@@ -837,6 +910,8 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
     const jsonHdr = () => ({ 'X-Session-Token': token, 'Content-Type': 'application/json' });
     let cachedQueues = [];
     let cachedJobs = [];
+    let cachedDevices = [];
+    let deviceDisplayLimit = 60;
 
     function esc(s) {
       return String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -1483,8 +1558,156 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       `;
     }
 
+    async function loadDevices() {
+      const sum = document.getElementById('dev-summary');
+      if (sum) sum.textContent = 'Loading lab devices...';
+      const r = await fetch('/api/agents', { headers: authHdr() });
+      if (!r.ok) {
+        if (sum) sum.textContent = 'Could not load devices from server.';
+        return;
+      }
+      cachedDevices = await r.json();
+
+      // Populate Provisioning Type filter dynamically.
+      const provSel = document.getElementById('dev-prov');
+      if (provSel) {
+        const current = provSel.value;
+        const types = [...new Set(cachedDevices.map(d => d.provision_type).filter(Boolean))].sort();
+        provSel.innerHTML = '<option value="">All Types</option>' +
+          types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+        provSel.value = current;
+      }
+      renderDevicesTable();
+    }
+
+    function setDeviceFeature(term) {
+      const el = document.getElementById('dev-search');
+      if (el) el.value = term;
+      resetDevicePageAndRender();
+    }
+
+    function resetDevicePageAndRender() {
+      deviceDisplayLimit = 60;
+      renderDevicesTable();
+    }
+
+    function showMoreDevices() {
+      deviceDisplayLimit += 60;
+      renderDevicesTable();
+    }
+
+    function renderDevicesTable() {
+      const body = document.getElementById('devices-body');
+      const sum = document.getElementById('dev-summary');
+      const moreWrap = document.getElementById('dev-more-wrap');
+      if (!body) return;
+
+      const rawSearch = ((document.getElementById('dev-search') || {}).value || '').trim().toLowerCase();
+      const terms = rawSearch ? rawSearch.split(/\s+/).filter(Boolean) : [];
+      const availFilter = (document.getElementById('dev-avail') || {}).value || 'all';
+      const provFilter = (document.getElementById('dev-prov') || {}).value || '';
+
+      let availCount = 0, busyCount = 0, offCount = 0;
+
+      const filtered = cachedDevices.filter(d => {
+        const st = (d.state || 'unknown').toLowerCase();
+        const isAvail = st === 'waiting';
+        const isOff = st === 'offline';
+
+        if (provFilter && d.provision_type !== provFilter) return false;
+
+        if (terms.length > 0) {
+          const hay = [
+            d.name || '',
+            d.location || '',
+            d.provision_type || '',
+            d.comment || '',
+            ...(d.queues || []),
+          ].join(' ').toLowerCase();
+          if (!terms.every(t => hay.includes(t))) return false;
+        }
+
+        if (isAvail) availCount++;
+        else if (isOff) offCount++;
+        else busyCount++;
+
+        if (availFilter === 'available' && !isAvail) return false;
+        if (availFilter === 'offline' && !isOff) return false;
+        if (availFilter === 'busy' && (isAvail || isOff)) return false;
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        const aAvail = (a.state || '').toLowerCase() === 'waiting' ? 0 : 1;
+        const bAvail = (b.state || '').toLowerCase() === 'waiting' ? 0 : 1;
+        if (aAvail !== bAvail) return aAvail - bAvail;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+
+      const visible = filtered.slice(0, deviceDisplayLimit);
+      if (sum) {
+        sum.innerHTML = `Showing <strong>${visible.length}</strong> of <strong>${filtered.length}</strong> matching devices (${cachedDevices.length} total in lab) &mdash; <span class="pill pill-ok">${availCount} Available</span> <span class="pill pill-warn">${busyCount} Busy</span> <span class="pill pill-err">${offCount} Offline</span>`;
+      }
+
+      if (moreWrap) {
+        moreWrap.classList.toggle('hidden', filtered.length <= deviceDisplayLimit);
+      }
+
+      if (visible.length === 0) {
+        body.innerHTML = '<tr><td colspan="5" class="empty-state">No devices matched your search filters. Try clearing a keyword or switching Availability to <strong>All Devices</strong>.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = visible.map(d => {
+        const st = (d.state || 'unknown').toLowerCase();
+        const isAvail = st === 'waiting';
+        const isOff = st === 'offline';
+
+        const availBadge = isAvail
+          ? '<span class="pill pill-ok">Available Now</span>'
+          : (isOff
+            ? '<span class="pill pill-err">Offline</span>'
+            : `<span class="pill pill-warn">Busy (${esc(d.state)})</span>`);
+
+        const features = (d.queues || [])
+          .filter(q => q !== d.name)
+          .slice(0, 8)
+          .map(q => `<span class="pill pill-muted" style="margin:2px 3px 2px 0; font-weight:500;">${esc(q)}</span>`)
+          .join('');
+        const extraFeatures = Math.max(0, (d.queues || []).filter(q => q !== d.name).length - 8);
+
+        const linksHtml = (d.links || [])
+          .filter(l => l.url && (l.url.startsWith('https://') || l.url.startsWith('http://')))
+          .slice(0, 3)
+          .map(l => `<a href="${esc(l.url)}" target="_blank" rel="noopener" style="font-size:0.78rem; color:var(--info); margin-right:8px;">${esc(l.label)} ↗</a>`)
+          .join('');
+
+        const targetQueue = (d.queues && d.queues.includes(d.name))
+          ? d.name
+          : ((d.queues && d.queues[0]) || d.name);
+
+        const actionBtn = isAvail
+          ? `<button class="btn" style="padding:6px 12px; font-size:0.84rem;" onclick="pickQueueForNewJob('${esc(targetQueue)}')">Use This Device &rarr;</button>`
+          : `<button class="btn-sec" disabled style="opacity:0.55; cursor:not-allowed;" title="Device is currently ${esc(d.state || 'unavailable')}">Unavailable</button>`;
+
+        return `<tr>
+          <td>
+            <strong>${esc(d.name)}</strong>
+            ${d.location ? `<div class="muted" style="font-size:0.8rem;">Location: ${esc(d.location)}</div>` : ''}
+            ${d.comment ? `<div class="muted" style="font-size:0.8rem;">Note: ${esc(d.comment)}</div>` : ''}
+            ${linksHtml ? `<div style="margin-top:3px;">${linksHtml}</div>` : ''}
+          </td>
+          <td>${features || '<span class="muted">Standard device</span>'}${extraFeatures > 0 ? `<span class="muted" style="font-size:0.78rem;"> +${extraFeatures} more</span>` : ''}</td>
+          <td><span class="pill pill-info">${esc(d.provision_type || 'standard')}</span></td>
+          <td>${availBadge}</td>
+          <td>${actionBtn}</td>
+        </tr>`;
+      }).join('');
+    }
+
     loadAuth();
     loadHealth();
+    loadDevices();
     loadJobs();
     loadLlmSettings();
     selectAgentGuide('agy');

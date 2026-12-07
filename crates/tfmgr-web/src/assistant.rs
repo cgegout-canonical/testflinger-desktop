@@ -213,7 +213,7 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
                 reply,
                 engine: "built-in".to_owned(),
                 action: Some(AssistantAction::SwitchTab {
-                    tab: "overview".to_owned(),
+                    tab: "devices".to_owned(),
                 }),
             };
         }
