@@ -443,3 +443,59 @@ async fn cli_status_reports_running_and_stopped_states() {
     assert_eq!(v["web_dashboard"]["port"], live_port);
     drop(live);
 }
+
+#[tokio::test]
+async fn cli_tui_auto_login_runs_oidc_when_unauthenticated_and_skips_when_signed_in() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_dir = dir.path().join("cfg");
+
+    // Minimal valid unsigned JWT with sub=alice@canonical.com, role=contributor, exp far in future.
+    let jwt = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhbGljZUBjYW5vbmljYWwuY29tIiwicm9sZSI6ImNvbnRyaWJ1dG9yIiwiZXhwIjo0MTAyNDQ0ODAwfQ.";
+
+    Mock::given(method("POST"))
+        .and(path("/oidc/auth-init"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "verification_uri": "https://login.ubuntu.com/device",
+            "verification_uri_complete": "https://login.ubuntu.com/device?user_code=TUI-1234",
+            "user_code": "TUI-1234",
+            "request_id": "req-tui-auto-1",
+            "interval": 1,
+            "expires_in": 30
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/oidc/auth-poll/req-tui-auto-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "access_token": jwt,
+            "refresh_token": "refresh-tui-auto-1"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = testflinger_api::TestflingerClient::with_config_dir(
+        testflinger_api::ClientConfig::new(&server.uri()).unwrap(),
+        &cfg_dir,
+    )
+    .unwrap();
+
+    // First call: not signed in -> triggers OIDC login automatically.
+    let mut out = Vec::new();
+    let ran_login = tfmgr_cli::commands::ensure_tui_authenticated(&client, false, &mut out)
+        .await
+        .unwrap();
+    assert!(ran_login);
+    let out_str = String::from_utf8(out).unwrap();
+    assert!(out_str.contains("alice@canonical.com"));
+
+    // Second call: already signed in -> skips OIDC login (Mock expect(1) enforces no second call).
+    let mut out2 = Vec::new();
+    let ran_login_again = tfmgr_cli::commands::ensure_tui_authenticated(&client, false, &mut out2)
+        .await
+        .unwrap();
+    assert!(!ran_login_again);
+}

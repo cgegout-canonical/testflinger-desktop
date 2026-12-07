@@ -93,8 +93,12 @@ pub enum Command {
         #[arg(long, default_value_t = 8181)]
         port: u16,
     },
-    /// Launch the interactive terminal UI.
-    Tui,
+    /// Launch the interactive terminal UI (runs `auth login` automatically if not signed in).
+    Tui {
+        /// Skip automatic `auth login` when not yet signed in.
+        #[arg(long)]
+        no_auto_login: bool,
+    },
     /// Start the local web dashboard.
     Web {
         /// Bind address (loopback by default).

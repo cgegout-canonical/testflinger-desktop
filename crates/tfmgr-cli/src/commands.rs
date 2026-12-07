@@ -65,7 +65,10 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
             )
             .await
         }
-        Command::Tui => {
+        Command::Tui { no_auto_login } => {
+            if !no_auto_login && io::stdin().is_terminal() && io::stdout().is_terminal() {
+                ensure_tui_authenticated(&client, cli.json, out).await?;
+            }
             tfmgr_tui::run_tui(client, storage, &artifacts_root).await?;
             Ok(EXIT_OK)
         }
@@ -91,6 +94,35 @@ pub async fn dispatch<W: Write>(cli: Cli, out: &mut W) -> Result<i32> {
     }
 }
 
+/// Run `auth login` automatically when launching the TUI without an active sign-in.
+///
+/// Returns `Ok(true)` if interactive OIDC login was executed, or `Ok(false)` if already signed in.
+pub async fn ensure_tui_authenticated<W: Write>(
+    client: &TestflingerClient,
+    json: bool,
+    out: &mut W,
+) -> Result<bool> {
+    let status = client.auth().status().await?;
+    if status.authenticated {
+        return Ok(false);
+    }
+    eprintln!(
+        "Not signed in to {}. Starting `auth login`...",
+        client.server_url()
+    );
+    handle_auth(
+        AuthCommand::Login {
+            client_id: None,
+            secret_stdin: false,
+        },
+        client,
+        json,
+        out,
+    )
+    .await?;
+    Ok(true)
+}
+
 async fn handle_auth<W: Write>(
     action: AuthCommand,
     client: &TestflingerClient,
@@ -112,10 +144,14 @@ async fn handle_auth<W: Write>(
                 }
             } else {
                 let init = client.auth().start_oidc_login().await?;
-                eprintln!(
-                    "Visit {} and enter code: {}",
-                    init.verification_uri, init.user_code
-                );
+                if let Some(complete_uri) = &init.verification_uri_complete {
+                    eprintln!("Open {complete_uri} to sign in (code: {})", init.user_code);
+                } else {
+                    eprintln!(
+                        "Visit {} and enter code: {}",
+                        init.verification_uri, init.user_code
+                    );
+                }
                 let claims = client.auth().poll_oidc_login(&init).await?;
                 if json {
                     writeln!(out, "{}", serde_json::to_string_pretty(&claims)?)?;
