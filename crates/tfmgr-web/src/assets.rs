@@ -396,8 +396,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           <option value="openai/gpt-4o-mini">openai/gpt-4o-mini (OpenRouter)</option>
           <option value="gpt-4o-mini">gpt-4o-mini (OpenAI)</option>
           <option value="o3-mini">o3-mini (OpenAI)</option>
-          <option value="llama3.2">llama3.2 (Local Ollama)</option>
-          <option value="qwen2.5-coder">qwen2.5-coder (Local Ollama)</option>
+          <option value="smollm3-3b">smollm3-3b (SmolLM3 Inference Snap)</option>
         </select>
         <select id="a-llm-effort" title="Reasoning Effort (synced with Settings)" onchange="syncAssistantModelBar()" style="width:110px; background:#161b22; color:#e6edf3; border:1px solid #30363d; padding:5px 7px; font-size:0.78rem;">
           <option value="">Effort: Auto</option>
@@ -852,7 +851,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           <button type="button" class="chip" onclick="applyLlmPreset('gemini')">Use Google Gemini</button>
           <button type="button" class="chip" onclick="applyLlmPreset('openrouter')">Use OpenRouter</button>
           <button type="button" class="chip" onclick="applyLlmPreset('openai')">Use OpenAI</button>
-          <button type="button" class="chip" onclick="applyLlmPreset('ollama')">Use Local Ollama</button>
+          <button type="button" class="chip" onclick="applyLlmPreset('smollm3')">Use SmolLM3 Snap</button>
         </div>
         <div id="llm-feedback"></div>
         <div class="field">
@@ -862,7 +861,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
             &bull; <strong>Google Gemini:</strong> <code>https://generativelanguage.googleapis.com/v1beta/openai/chat/completions</code><br/>
             &bull; <strong>OpenRouter:</strong> <code>https://openrouter.ai/api/v1/chat/completions</code><br/>
             &bull; <strong>OpenAI:</strong> <code>https://api.openai.com/v1/chat/completions</code><br/>
-            &bull; <strong>Local Ollama:</strong> <code>http://127.0.0.1:11434/v1/chat/completions</code>
+            &bull; <strong>SmolLM3 Inference Snap</strong> (<a href="https://snapcraft.io/smollm3" target="_blank" rel="noopener">snapcraft.io/smollm3</a>): <code>http://localhost:8366/v1/chat/completions</code>
           </p>
           <input id="s-llm-url" type="text" placeholder="Click a provider above or paste its chat completions URL..." />
         </div>
@@ -874,7 +873,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
               &bull; <strong>Google Gemini:</strong> <em>gemini-2.5-flash</em>, <em>gemini-2.5-pro</em><br/>
               &bull; <strong>OpenRouter:</strong> <em>google/gemini-2.5-flash</em>, <em>openai/gpt-4o-mini</em><br/>
               &bull; <strong>OpenAI:</strong> <em>gpt-4o-mini</em>, <em>o3-mini</em><br/>
-              &bull; <strong>Local Ollama:</strong> <em>llama3.2</em>, <em>qwen2.5-coder</em>
+              &bull; <strong>SmolLM3 Inference Snap:</strong> <em>smollm3-3b</em>
             </p>
             <input id="s-llm-model" type="text" placeholder="e.g. gemini-2.5-flash, google/gemini-2.5-flash, gpt-4o-mini..." />
           </div>
@@ -892,7 +891,7 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         <div class="field">
           <label for="s-llm-key">API Key (Session Memory Only)</label>
           <p class="help">Never saved to disk or shown back. Leave blank to keep the currently loaded key.</p>
-          <input id="s-llm-key" type="password" placeholder="sk-... (optional for local Ollama)" />
+          <input id="s-llm-key" type="password" placeholder="sk-... (optional for local SmolLM3 snap)" />
           <div id="llm-key-badge" class="muted" style="margin-top:4px;"></div>
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
@@ -1558,10 +1557,10 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
           model: 'gpt-4o-mini',
           label: 'OpenAI',
         },
-        ollama: {
-          url: 'http://127.0.0.1:11434/v1/chat/completions',
-          model: 'llama3.2',
-          label: 'Local Ollama',
+        smollm3: {
+          url: 'http://localhost:8366/v1/chat/completions',
+          model: 'smollm3-3b',
+          label: 'SmolLM3 Inference Snap',
         },
       };
       const p = presets[provider];

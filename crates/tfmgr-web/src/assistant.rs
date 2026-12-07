@@ -10,7 +10,7 @@ use tfmgr_core::JobFilter;
 pub struct LlmSettings {
     /// OpenAI-compatible chat completions endpoint URL.
     pub endpoint_url: Option<String>,
-    /// Model identifier (e.g., `gpt-4o-mini`, `o3-mini`, `llama3.2`).
+    /// Model identifier (e.g., `gpt-4o-mini`, `o3-mini`, `smollm3-3b`).
     pub model: Option<String>,
     /// Optional reasoning effort (`low`, `medium`, `high`).
     pub reasoning_effort: Option<String>,
@@ -124,7 +124,7 @@ pub async fn test_llm_connection(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .or_else(|| saved.model.clone())
-        .unwrap_or_else(|| "llama3.2".to_owned());
+        .unwrap_or_else(|| "smollm3-3b".to_owned());
 
     let effort = req
         .reasoning_effort
@@ -498,7 +498,7 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
 
     // 2. If LLM settings are configured in Settings (or env), forward with live context.
     if let Some(url) = llm_cfg.endpoint_url.as_deref() {
-        let model = llm_cfg.model.as_deref().unwrap_or("llama3.2");
+        let model = llm_cfg.model.as_deref().unwrap_or("smollm3-3b");
         return call_openai_compatible_llm(
             state,
             url,
@@ -518,7 +518,7 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
             .unwrap_or("Built-in Testflinger Assistant");
         return AssistantChatResponse {
             reply: format!(
-                "Current setting: {active_model} (no external endpoint URL saved yet).\n\nSupported OpenAI-compatible providers in Settings → AI Model Settings:\n• Google Gemini: gemini-2.5-flash, gemini-2.5-pro\n• OpenRouter: google/gemini-2.5-flash, openai/gpt-4o-mini (or any OpenRouter model)\n• OpenAI: gpt-4o-mini, o3-mini\n• Local Ollama: llama3.2, qwen2.5-coder (or any local model)\n\nOpen Settings → AI Model Settings, pick a provider preset, enter your API key (if needed), and click Save Model Settings."
+                "Current setting: {active_model} (no external endpoint URL saved yet).\n\nSupported OpenAI-compatible providers in Settings → AI Model Settings:\n• Google Gemini: gemini-2.5-flash, gemini-2.5-pro\n• OpenRouter: google/gemini-2.5-flash, openai/gpt-4o-mini (or any OpenRouter model)\n• OpenAI: gpt-4o-mini, o3-mini\n• SmolLM3 Inference Snap (https://snapcraft.io/smollm3): smollm3-3b at http://localhost:8366/v1/chat/completions\n\nOpen Settings → AI Model Settings, pick a provider preset, enter your API key (if needed), and click Save Model Settings."
             ),
             engine: "built-in".to_owned(),
             action: Some(AssistantAction::SwitchTab {
@@ -529,7 +529,7 @@ pub async fn handle_chat(state: &WebState, req: AssistantChatRequest) -> Assista
 
     // 4. Helpful built-in guidance when no external LLM is configured.
     AssistantChatResponse {
-        reply: "I can help you manage Testflinger directly! Try asking:\n• \"Check system health\"\n• \"Find ready intel queues\"\n• \"Prepare a noble job on mir-intel-noble\"\n• \"List my jobs\"\n• \"Who am I?\"\n\nTip: To connect an OpenAI-compatible LLM (Google Gemini, OpenRouter, OpenAI, or local Ollama) for free-form chat, open the Settings tab → AI Model Settings.".to_owned(),
+        reply: "I can help you manage Testflinger directly! Try asking:\n• \"Check system health\"\n• \"Find ready intel queues\"\n• \"Prepare a noble job on mir-intel-noble\"\n• \"List my jobs\"\n• \"Who am I?\"\n\nTip: To connect an OpenAI-compatible LLM (Google Gemini, OpenRouter, OpenAI, or the local SmolLM3 inference snap) for free-form chat, open the Settings tab → AI Model Settings.".to_owned(),
         engine: "built-in".to_owned(),
         action: None,
     }
@@ -551,7 +551,7 @@ async fn call_openai_compatible_llm(
         })
         .unwrap_or_default();
     let context = format!(
-        "You are the friendly Testflinger Desktop assistant helping a non-technical user manage Testflinger at {}. They currently have {} tracked job(s). You are currently running on model '{}' via '{}'. Testflinger Desktop supports any OpenAI-compatible endpoint (Google Gemini, OpenRouter, OpenAI, and Local Ollama) configured in Settings -> AI Model Settings, with presets including gemini-2.5-flash, gemini-2.5-pro, google/gemini-2.5-flash, openai/gpt-4o-mini, gpt-4o-mini, o3-mini, llama3.2, and qwen2.5-coder. Answer concisely in plain English without dumping raw YAML or JSON.",
+        "You are the friendly Testflinger Desktop assistant helping a non-technical user manage Testflinger at {}. They currently have {} tracked job(s). You are currently running on model '{}' via '{}'. Testflinger Desktop supports any OpenAI-compatible endpoint (Google Gemini, OpenRouter, OpenAI, and the local SmolLM3 inference snap from https://snapcraft.io/smollm3) configured in Settings -> AI Model Settings, with presets including gemini-2.5-flash, gemini-2.5-pro, google/gemini-2.5-flash, openai/gpt-4o-mini, gpt-4o-mini, o3-mini, and smollm3-3b. Answer concisely in plain English without dumping raw YAML or JSON.",
         state.client.server_url(),
         tracked.len(),
         model,

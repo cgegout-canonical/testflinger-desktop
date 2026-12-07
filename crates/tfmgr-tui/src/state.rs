@@ -15,8 +15,7 @@ pub const MODEL_PRESETS: &[&str] = &[
     "gemini-2.5-pro",
     "google/gemini-2.5-flash",
     "o3-mini",
-    "llama3.2",
-    "qwen2.5-coder",
+    "smollm3-3b",
 ];
 
 /// Preset reasoning efforts selectable in the TUI (synchronized with Web UI Settings).

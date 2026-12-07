@@ -21,7 +21,7 @@ pub const LATEST_SCHEMA_VERSION: i64 = 3;
 pub struct LlmPreferences {
     /// OpenAI-compatible chat completions endpoint URL.
     pub endpoint_url: Option<String>,
-    /// Selected model name (e.g., `gpt-4o-mini`, `o3-mini`, `llama3.2`).
+    /// Selected model name (e.g., `gpt-4o-mini`, `o3-mini`, `smollm3-3b`).
     pub model: Option<String>,
     /// Selected reasoning effort (`low`, `medium`, `high`, or `None` for default/off).
     pub reasoning_effort: Option<String>,

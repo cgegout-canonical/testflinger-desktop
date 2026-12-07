@@ -332,7 +332,7 @@ async fn web_e2e_18_index_html_has_persistent_left_assistant_pane() {
 }
 
 #[tokio::test]
-async fn web_e2e_19_index_html_has_gemini_openrouter_openai_ollama_presets() {
+async fn web_e2e_19_index_html_has_gemini_openrouter_openai_smollm3_presets() {
     let h = LiveWebHarness::start().await;
     let html = h
         .http
@@ -346,7 +346,10 @@ async fn web_e2e_19_index_html_has_gemini_openrouter_openai_ollama_presets() {
     assert!(html.contains("generativelanguage.googleapis.com/v1beta/openai/chat/completions"));
     assert!(html.contains("openrouter.ai/api/v1/chat/completions"));
     assert!(html.contains("api.openai.com/v1/chat/completions"));
-    assert!(html.contains("127.0.0.1:11434/v1/chat/completions"));
+    assert!(html.contains("localhost:8366/v1/chat/completions"));
+    assert!(html.contains("smollm3-3b"));
+    assert!(html.contains("https://snapcraft.io/smollm3"));
+    assert!(!html.to_ascii_lowercase().contains("ollama"));
 }
 
 #[tokio::test]
