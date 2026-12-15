@@ -1102,29 +1102,92 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
       }
       const d = await r.json();
       const who = d.client_id || 'Not signed in';
+      const banner = document.getElementById('auth-login-banner');
       if (d.authenticated) {
         document.getElementById('auth-badge').innerHTML =
           `<span>${esc(d.server_url)}</span> <span class="pill pill-ok">${esc(who)}</span>`;
-        const banner = document.getElementById('auth-login-banner');
         if (banner) banner.classList.add('hidden');
       } else {
         document.getElementById('auth-badge').innerHTML =
           `<span>${esc(d.server_url)}</span> <button type="button" id="sign-in-btn" class="pill pill-warn" style="border:1px solid #d4a72c; cursor:pointer; font-weight:700;" onclick="startWebSignIn()">Sign in &rarr;</button>`;
+        if (d.login_flow && d.login_flow.status === 'pending' && d.login_flow.verification_url) {
+          showPendingLoginBanner(d.login_flow.user_code || '', d.login_flow.verification_url);
+          ensureAuthPollLoop(300);
+        }
       }
       document.getElementById('kpi-account').textContent = d.authenticated ? 'Signed In' : 'Not Signed In';
       document.getElementById('kpi-account-sub').innerHTML = d.authenticated
         ? esc(`${who} — ${friendlyRole(d.role)}`)
-        : '<button type="button" onclick="startWebSignIn()" style="background:none; border:none; padding:0; color:var(--accent); font-weight:600; cursor:pointer; font-size:inherit;">Sign in with Ubuntu SSO (opens new tab) &rarr;</button>';
+        : '<button type="button" onclick="startWebSignIn()" style="background:none; border:none; padding:0; color:var(--accent); font-weight:600; cursor:pointer; font-size:inherit;">Sign in with Canonical SSO (opens new tab) &rarr;</button>';
+    }
+
+    const VPN_GUIDE_URL = 'https://library.canonical.com/it/use-our-vpn';
+    const VPN_HELP_HTML = `If devices or sign-in cannot be reached, your Canonical VPN is probably not active. See the <a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">Canonical VPN guide</a>.`;
+
+    function showPendingLoginBanner(userCode, verificationUrl) {
+      const banner = document.getElementById('auth-login-banner');
+      if (!banner) return;
+      banner.classList.remove('hidden');
+      banner.innerHTML =
+        `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">` +
+        `<strong>Complete sign-in in the newly opened tab.</strong>` +
+        `<span>Code: <code style="font-size:1rem; padding:2px 8px; background:#ffffff; border:1px solid #d4a72c; border-radius:4px;">${esc(userCode)}</code></span>` +
+        `<button type="button" class="btn-sec" style="padding:3px 9px; font-size:0.8rem;" onclick="copyText('${esc(userCode)}', this)">Copy Code</button>` +
+        `<a href="${esc(verificationUrl)}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">Open Sign-In Tab &rarr;</a>` +
+        `</div>` +
+        `<span class="muted">Waiting for Canonical SSO approval...</span>`;
     }
 
     let authPollTimer = null;
+    function ensureAuthPollLoop(expiresInSecs) {
+      if (authPollTimer) clearInterval(authPollTimer);
+      const banner = document.getElementById('auth-login-banner');
+      const deadline = Date.now() + ((expiresInSecs || 599) * 1000);
+      authPollTimer = setInterval(async () => {
+        if (Date.now() > deadline) {
+          clearInterval(authPollTimer);
+          authPollTimer = null;
+          if (banner) {
+            banner.innerHTML =
+              `<span>Sign-in code expired.</span>` +
+              `<button type="button" class="btn" style="padding:5px 12px; font-size:0.82rem;" onclick="startWebSignIn()">Retry Sign-In</button>`;
+          }
+          return;
+        }
+        try {
+          const st = await fetch('/api/auth/status', { headers: authHdr() });
+          if (st.ok) {
+            const info = await st.json();
+            if (info.authenticated) {
+              clearInterval(authPollTimer);
+              authPollTimer = null;
+              await loadAuth();
+              loadHealth();
+              loadDevices();
+              loadJobs();
+              return;
+            }
+            if (info.login_flow && info.login_flow.status === 'failed') {
+              clearInterval(authPollTimer);
+              authPollTimer = null;
+              if (banner) {
+                banner.innerHTML =
+                  `<div><span style="color:var(--err); font-weight:600;">Sign-in did not complete: ${esc(info.login_flow.error || 'unknown error')}</span> &mdash; ${VPN_HELP_HTML}</div>` +
+                  `<button type="button" class="btn" style="padding:5px 12px; font-size:0.82rem;" onclick="startWebSignIn()">Retry Sign-In</button>`;
+              }
+            }
+          }
+        } catch (_) {}
+      }, 2000);
+    }
+
     async function startWebSignIn() {
       const banner = document.getElementById('auth-login-banner');
       // Open the new browser tab synchronously inside the click gesture so Chrome does not block it.
       const loginTab = window.open('about:blank', '_blank');
       if (banner) {
         banner.classList.remove('hidden');
-        banner.innerHTML = '<span>Starting Ubuntu SSO sign-in with Testflinger...</span>';
+        banner.innerHTML = '<span>Starting Canonical SSO sign-in with Testflinger...</span>';
       }
       try {
         const r = await fetch('/api/auth/login/start', {
@@ -1135,62 +1198,51 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         if (!r.ok) {
           if (loginTab && !loginTab.closed) loginTab.close();
           if (banner) {
-            banner.innerHTML = `<span style="color:var(--err); font-weight:600;">Could not start sign-in: ${esc(data.error || ('HTTP ' + r.status))}</span><button type="button" class="btn-sec" style="padding:4px 10px; font-size:0.8rem;" onclick="document.getElementById('auth-login-banner').classList.add('hidden')">Dismiss</button>`;
+            banner.innerHTML =
+              `<div><span style="color:var(--err); font-weight:600;">Could not start sign-in: ${esc(data.error || ('HTTP ' + r.status))}</span> &mdash; ${VPN_HELP_HTML}</div>` +
+              `<div style="display:flex; gap:8px;"><button type="button" class="btn" style="padding:4px 10px; font-size:0.8rem;" onclick="startWebSignIn()">Retry</button><button type="button" class="btn-sec" style="padding:4px 10px; font-size:0.8rem;" onclick="document.getElementById('auth-login-banner').classList.add('hidden')">Dismiss</button></div>`;
           }
           return;
         }
         if (loginTab && !loginTab.closed) {
           loginTab.location.href = data.verification_url;
         }
-        if (banner) {
-          banner.innerHTML =
-            `<div><strong>Complete sign-in in the newly opened tab.</strong> Verification code: <code style="font-size:1rem; padding:2px 8px; background:#ffffff; border:1px solid #d4a72c; border-radius:4px;">${esc(data.user_code)}</code> &nbsp;<a href="${esc(data.verification_url)}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">Open Sign-In Tab Again &rarr;</a></div>` +
-            `<span class="muted">Waiting for confirmation...</span>`;
-        }
-        if (authPollTimer) clearInterval(authPollTimer);
-        const deadline = Date.now() + ((data.expires_in || 300) * 1000);
-        authPollTimer = setInterval(async () => {
-          if (Date.now() > deadline) {
-            clearInterval(authPollTimer);
-            authPollTimer = null;
-            if (banner) {
-              banner.innerHTML = '<span>Sign-in code expired. Click <strong>Sign in &rarr;</strong> to try again.</span>';
-            }
-            return;
-          }
-          try {
-            const st = await fetch('/api/auth/status', { headers: authHdr() });
-            if (st.ok) {
-              const info = await st.json();
-              if (info.authenticated) {
-                clearInterval(authPollTimer);
-                authPollTimer = null;
-                await loadAuth();
-                loadHealth();
-                loadJobs();
-              }
-            }
-          } catch (_) {}
-        }, 3000);
+        showPendingLoginBanner(data.user_code, data.verification_url);
+        ensureAuthPollLoop(data.expires_in || 599);
       } catch (e) {
         if (loginTab && !loginTab.closed) loginTab.close();
         if (banner) {
-          banner.innerHTML = `<span style="color:var(--err); font-weight:600;">Sign-in request failed: ${esc(e.message || String(e))}</span>`;
+          banner.innerHTML =
+            `<div><span style="color:var(--err); font-weight:600;">Sign-in request failed: ${esc(e.message || String(e))}</span> &mdash; ${VPN_HELP_HTML}</div>` +
+            `<button type="button" class="btn" style="padding:4px 10px; font-size:0.8rem;" onclick="startWebSignIn()">Retry</button>`;
         }
       }
     }
 
     async function loadHealth() {
-      const r = await fetch('/api/health/system', { headers: authHdr() });
-      if (!r.ok) return;
+      let r;
+      try {
+        r = await fetch('/api/health/system', { headers: authHdr() });
+      } catch (_) {
+        document.getElementById('kpi-server').innerHTML = '<span style="color:var(--err)">Unreachable</span>';
+        document.getElementById('kpi-server-sub').innerHTML = VPN_HELP_HTML;
+        document.getElementById('health-alerts').innerHTML = `<div class="alert alert-err">Cannot reach Testflinger. ${VPN_HELP_HTML}</div>`;
+        return;
+      }
+      if (!r.ok) {
+        document.getElementById('kpi-server').innerHTML = '<span style="color:var(--err)">Unreachable</span>';
+        document.getElementById('kpi-server-sub').innerHTML = VPN_HELP_HTML;
+        document.getElementById('health-alerts').innerHTML = `<div class="alert alert-err">Cannot read server health (HTTP ${r.status}). ${VPN_HELP_HTML}</div>`;
+        return;
+      }
       const h = await r.json();
 
       document.getElementById('kpi-server').innerHTML = h.reachable
         ? '<span style="color:var(--ok)">Online</span>'
         : '<span style="color:var(--err)">Unreachable</span>';
-      document.getElementById('kpi-server-sub').textContent = h.reachable
-        ? `${h.server_version || 'Testflinger'} (${h.latency_ms ?? '?'} ms response)`
-        : 'Check your network or VPN connection';
+      document.getElementById('kpi-server-sub').innerHTML = h.reachable
+        ? esc(`${h.server_version || 'Testflinger'} (${h.latency_ms ?? '?'} ms response)`)
+        : `VPN may be disconnected &mdash; <a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:600;">Canonical VPN guide</a>`;
 
       const ready = (h.agent_state_counts && h.agent_state_counts.waiting) || 0;
       const offline = (h.offline_agents || []).length;
@@ -1208,7 +1260,9 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
         : 'Review notices below before submitting';
 
       const alertsEl = document.getElementById('health-alerts');
-      if (warnCount === 0) {
+      if (!h.reachable) {
+        alertsEl.innerHTML = `<div class="alert alert-err"><strong>Cannot read devices from Testflinger.</strong> ${VPN_HELP_HTML}</div>`;
+      } else if (warnCount === 0) {
         alertsEl.innerHTML = '<div class="alert alert-ok">Everything looks healthy. Devices are online and ready to accept test jobs.</div>';
       } else {
         alertsEl.innerHTML = h.warnings.slice(0, 6).map(w => `<div class="alert alert-warn">${esc(w)}</div>`).join('');
@@ -1845,10 +1899,21 @@ pub const INDEX_HTML: &str = r#"<!doctype html>
 
     async function loadDevices() {
       const sum = document.getElementById('dev-summary');
+      const body = document.getElementById('devices-body');
       if (sum) sum.textContent = 'Loading lab devices...';
-      const r = await fetch('/api/agents', { headers: authHdr() });
+      let r;
+      try {
+        r = await fetch('/api/agents', { headers: authHdr() });
+      } catch (_) {
+        const msg = `<div class="alert alert-err"><strong>Could not read devices from Testflinger.</strong> Your Canonical VPN is probably not activated. Connect to the VPN and click <strong>Refresh Devices</strong>. Documentation: <a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">${VPN_GUIDE_URL}</a></div>`;
+        if (sum) sum.innerHTML = msg;
+        if (body) body.innerHTML = `<tr><td colspan="5" class="muted">Unable to load devices — check that your Canonical VPN is active (<a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener">VPN guide</a>).</td></tr>`;
+        return;
+      }
       if (!r.ok) {
-        if (sum) sum.textContent = 'Could not load devices from server.';
+        const msg = `<div class="alert alert-err"><strong>Could not read devices from Testflinger (HTTP ${r.status}).</strong> Your Canonical VPN is probably not activated. Connect to the VPN and click <strong>Refresh Devices</strong>. Documentation: <a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700;">${VPN_GUIDE_URL}</a></div>`;
+        if (sum) sum.innerHTML = msg;
+        if (body) body.innerHTML = `<tr><td colspan="5" class="muted">Unable to load devices — check that your Canonical VPN is active (<a href="${VPN_GUIDE_URL}" target="_blank" rel="noopener">VPN guide</a>).</td></tr>`;
         return;
       }
       cachedDevices = await r.json();

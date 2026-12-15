@@ -40,6 +40,34 @@ pub struct WebConfig {
     pub session_token: Option<String>,
 }
 
+/// In-memory status of an active or most-recent browser OIDC device sign-in flow.
+#[derive(Debug, Clone, Serialize)]
+pub struct WebLoginFlowState {
+    /// `"idle"`, `"pending"`, `"succeeded"`, or `"failed"`.
+    pub status: String,
+    /// Monotonic flow counter so superseded pollers never overwrite newer attempts.
+    #[serde(skip_serializing)]
+    pub flow_id: u64,
+    /// Verification URL opened for the user (with code pre-filled when available).
+    pub verification_url: Option<String>,
+    /// One-time user code displayed in the banner.
+    pub user_code: Option<String>,
+    /// Human-readable error message if the last sign-in attempt failed.
+    pub error: Option<String>,
+}
+
+impl Default for WebLoginFlowState {
+    fn default() -> Self {
+        Self {
+            status: "idle".to_owned(),
+            flow_id: 0,
+            verification_url: None,
+            user_code: None,
+            error: None,
+        }
+    }
+}
+
 /// Shared application state for `axum` handlers.
 #[derive(Clone)]
 pub struct WebState {
@@ -57,6 +85,8 @@ pub struct WebState {
     pub session_token: String,
     /// In-memory AI model settings (endpoint, model, effort, API key).
     pub llm_settings: Arc<tokio::sync::RwLock<crate::assistant::LlmSettings>>,
+    /// In-memory browser OIDC sign-in flow tracker (zero secrets).
+    pub login_flow: Arc<tokio::sync::RwLock<WebLoginFlowState>>,
 }
 
 /// Build the `axum::Router` with security middleware and all REST/SSE endpoints.
@@ -227,6 +257,7 @@ pub async fn run_web_server(
         expected_authority: authority.clone(),
         session_token: token.clone(),
         llm_settings: Arc::new(tokio::sync::RwLock::new(initial_llm)),
+        login_flow: Arc::new(tokio::sync::RwLock::new(WebLoginFlowState::default())),
     });
 
     if let Some(parent) = runtime_path.parent() {
@@ -299,6 +330,7 @@ struct SafeAuthResponse {
     client_id: Option<String>,
     role: Option<String>,
     has_stored_refresh_token: bool,
+    login_flow: WebLoginFlowState,
 }
 
 #[derive(Serialize)]
@@ -317,22 +349,54 @@ async fn api_auth_login_start(State(state): State<Arc<WebState>>) -> Response {
                 .clone()
                 .unwrap_or_else(|| init.verification_uri.clone());
             let resp = AuthLoginStartResponse {
-                verification_url,
+                verification_url: verification_url.clone(),
                 verification_uri: init.verification_uri.clone(),
                 user_code: init.user_code.clone(),
                 expires_in: init.expires_in,
             };
+
+            let my_flow_id = {
+                let mut flow = state.login_flow.write().await;
+                flow.flow_id = flow.flow_id.saturating_add(1);
+                flow.status = "pending".to_owned();
+                flow.verification_url = Some(verification_url);
+                flow.user_code = Some(init.user_code.clone());
+                flow.error = None;
+                flow.flow_id
+            };
+
             let client = state.client.clone();
+            let flow_lock = Arc::clone(&state.login_flow);
             tokio::spawn(async move {
-                let _ = client.auth().poll_oidc_login(&init).await;
+                let result = client.auth().poll_oidc_login(&init).await;
+                let mut flow = flow_lock.write().await;
+                if flow.flow_id != my_flow_id {
+                    return;
+                }
+                match result {
+                    Ok(_) => {
+                        flow.status = "succeeded".to_owned();
+                        flow.error = None;
+                    }
+                    Err(err) => {
+                        flow.status = "failed".to_owned();
+                        flow.error = Some(err.to_string());
+                    }
+                }
             });
             Json(resp).into_response()
         }
-        Err(err) => api_error_response(StatusCode::BAD_GATEWAY, err.to_string()),
+        Err(err) => {
+            let mut flow = state.login_flow.write().await;
+            flow.status = "failed".to_owned();
+            flow.error = Some(err.to_string());
+            api_error_response(StatusCode::BAD_GATEWAY, err.to_string())
+        }
     }
 }
 
 async fn api_auth_status(State(state): State<Arc<WebState>>) -> Response {
+    let login_flow = state.login_flow.read().await.clone();
     match state.client.auth().status().await {
         Ok(st) => Json(SafeAuthResponse {
             server_url: state.client.server_url().to_string(),
@@ -340,6 +404,7 @@ async fn api_auth_status(State(state): State<Arc<WebState>>) -> Response {
             client_id: st.client_id,
             role: st.claims.map(|c| c.role.to_string()),
             has_stored_refresh_token: st.has_stored_refresh_token,
+            login_flow,
         })
         .into_response(),
         Err(err) => api_error_response(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),

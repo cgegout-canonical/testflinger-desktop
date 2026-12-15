@@ -125,6 +125,15 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, state: &AppState) {
             )),
         ]));
 
+        if !health.reachable {
+            lines.push(Line::from(Span::styled(
+                "VPN Hint:       Cannot read lab devices — your Canonical VPN is probably not active (https://library.canonical.com/it/use-our-vpn)",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )));
+        }
+
         let ready = health
             .agent_state_counts
             .get("waiting")

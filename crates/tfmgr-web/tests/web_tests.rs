@@ -33,6 +33,9 @@ async fn make_test_app(server: &MockServer, tmp: &TempDir) -> axum::Router {
         llm_settings: Arc::new(tokio::sync::RwLock::new(
             tfmgr_web::assistant::LlmSettings::default(),
         )),
+        login_flow: Arc::new(tokio::sync::RwLock::new(
+            tfmgr_web::WebLoginFlowState::default(),
+        )),
     });
     build_router(state)
 }

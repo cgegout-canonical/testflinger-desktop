@@ -62,6 +62,9 @@ impl LiveWebHarness {
             expected_authority: authority.clone(),
             session_token: token.clone(),
             llm_settings: Arc::new(tokio::sync::RwLock::new(LlmSettings::default())),
+            login_flow: Arc::new(tokio::sync::RwLock::new(
+                tfmgr_web::WebLoginFlowState::default(),
+            )),
         });
 
         let app = build_router(state);
@@ -1429,4 +1432,15 @@ async fn web_e2e_64_auth_login_start_returns_oidc_verification_url() {
         .unwrap();
     assert!(html.contains("startWebSignIn()"));
     assert!(html.contains("id=\"auth-login-banner\""));
+    assert!(html.contains("https://library.canonical.com/it/use-our-vpn"));
+
+    let st: serde_json::Value = h
+        .get("/api/auth/status")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(st["login_flow"]["user_code"], "ABCD-1234");
 }

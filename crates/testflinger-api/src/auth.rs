@@ -239,6 +239,8 @@ impl AuthManager {
 
         let deadline = Instant::now() + Duration::from_secs(init.expires_in);
         let mut interval = Duration::from_secs(init.interval.max(1));
+        let mut consecutive_transient_errors: u32 = 0;
+        const MAX_TRANSIENT_ERRORS: u32 = 12;
 
         while Instant::now() < deadline {
             if let Some(adopted) = self
@@ -252,12 +254,16 @@ impl AuthManager {
                 break;
             }
 
-            let resp = self
-                .http
-                .post(poll_url.clone())
-                .send()
-                .await
-                .map_err(map_reqwest_err)?;
+            let resp = match self.http.post(poll_url.clone()).send().await {
+                Ok(r) => r,
+                Err(err) => {
+                    consecutive_transient_errors += 1;
+                    if consecutive_transient_errors >= MAX_TRANSIENT_ERRORS {
+                        return Err(map_reqwest_err(err));
+                    }
+                    continue;
+                }
+            };
 
             let status = resp.status();
             if status.is_success() {
@@ -269,9 +275,13 @@ impl AuthManager {
                     exp: None,
                 });
 
-                if let (Some(cid), Some(rt)) = (&claims.client_id, body.refresh_token) {
+                if let Some(rt) = body.refresh_token {
+                    let cid = claims
+                        .client_id
+                        .clone()
+                        .unwrap_or_else(|| "authenticated".to_owned());
                     self.store.write(&StoredCredentials {
-                        client_id: cid.clone(),
+                        client_id: cid,
                         refresh_token: SecretString::new(rt),
                     })?;
                 }
@@ -283,6 +293,7 @@ impl AuthManager {
             }
 
             if status == reqwest::StatusCode::BAD_REQUEST {
+                consecutive_transient_errors = 0;
                 let retry_after = resp
                     .headers()
                     .get(reqwest::header::RETRY_AFTER)
@@ -298,7 +309,8 @@ impl AuthManager {
                 match err_body.error.as_deref() {
                     Some("authorization_pending") => continue,
                     Some("slow_down") => {
-                        interval += Duration::from_secs(retry_after);
+                        interval = (interval + Duration::from_secs(retry_after))
+                            .min(Duration::from_secs(15));
                         continue;
                     }
                     Some("access_denied") => return Err(ApiError::OidcDenied),
@@ -314,6 +326,21 @@ impl AuthManager {
                             "unexpected OIDC error: {other}"
                         )));
                     }
+                }
+            }
+
+            // Retry transient gateway / rate-limit / server blips while waiting for user approval.
+            if matches!(
+                status,
+                reqwest::StatusCode::TOO_MANY_REQUESTS
+                    | reqwest::StatusCode::INTERNAL_SERVER_ERROR
+                    | reqwest::StatusCode::BAD_GATEWAY
+                    | reqwest::StatusCode::SERVICE_UNAVAILABLE
+                    | reqwest::StatusCode::GATEWAY_TIMEOUT
+            ) {
+                consecutive_transient_errors += 1;
+                if consecutive_transient_errors < MAX_TRANSIENT_ERRORS {
+                    continue;
                 }
             }
 
